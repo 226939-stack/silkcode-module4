@@ -1,0 +1,13 @@
+require('dotenv').config({ quiet: true });
+const express = require('express');
+const app = express();
+
+app.use(require('helmet')());
+app.use(require('cors')({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+app.use(require('morgan')('dev'));
+app.use(express.json());
+app.use('/api/health', require('./routes/health'));
+app.use((req, res) => res.status(404).json({ error: 'Not found' }));
+app.use(require('./middleware/error'));
+
+module.exports = app;
