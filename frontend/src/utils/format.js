@@ -20,6 +20,8 @@ export function formatRM(value, digits = 2) {
   return `${sign}RM ${abs}`
 }
 
+export const currency = formatRM
+
 export function formatSignedRM(value) {
   const n = toNumber(value)
   if (n === 0) return 'RM 0.00'
@@ -92,4 +94,11 @@ export function formatDate(dateStr) {
 export function formatDateTime(value) {
   if (!value) return '-'
   return String(value).replace('T', ' ').slice(0, 16)
+}
+
+// Stable human-readable expense reference shown across the UI (EXP-YYYY-NNN).
+export function expenseCode(id, transactionDate) {
+  if (!id) return '-'
+  const year = transactionDate ? String(transactionDate).slice(0, 4) : ''
+  return `EXP-${year}-${String(id).padStart(3, '0')}`
 }

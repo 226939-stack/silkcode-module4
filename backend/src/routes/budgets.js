@@ -5,6 +5,39 @@ function isValidMonth(month) {
   return /^\d{4}-\d{2}$/.test(month || '');
 }
 
+// GET /api/v1/budgets/summary?month=YYYY-MM
+router.get('/summary', async (req, res, next) => {
+  try {
+    const { month } = req.query;
+    if (!isValidMonth(month)) {
+      return res.status(400).json({ error: 'month is required as YYYY-MM' });
+    }
+    const [[budgetRow]] = await pool.query(
+      'SELECT COALESCE(SUM(budget_amount), 0) AS total_budget FROM budgets WHERE month = ?',
+      [month]
+    );
+    const [[actualRow]] = await pool.query(
+      "SELECT COALESCE(SUM(amount), 0) AS total_actual FROM expenses WHERE DATE_FORMAT(transaction_date, '%Y-%m') = ?",
+      [month]
+    );
+    const totalBudget = Number(budgetRow.total_budget || 0);
+    const totalActual = Number(actualRow.total_actual || 0);
+    const variance = totalBudget - totalActual;
+    const usage = totalBudget > 0 ? (totalActual / totalBudget) * 100 : 0;
+
+    res.json({
+      month,
+      currency: 'MYR',
+      total_budget: totalBudget.toFixed(2),
+      total_actual: totalActual.toFixed(2),
+      remaining_variance: variance.toFixed(2),
+      usage_percentage: usage.toFixed(1)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/variance', async (req, res, next) => {
   try {
     const { month } = req.query;

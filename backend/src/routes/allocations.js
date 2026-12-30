@@ -59,6 +59,28 @@ router.post('/allocations/run', async (req, res, next) => {
     ) {
       return res.status(404).json({ error: err.message });
     }
+    if (err.message.startsWith('Allocation already exists')) {
+      let existing = null;
+      try {
+        const runs = await allocationService.listRuns();
+        existing = runs.find(r => Number(r.expense_id) === Number(req.body.expense_id)) || null;
+      } catch (_) {
+        // Fall back to the plain error message if the existing run cannot be loaded.
+      }
+      return res.status(409).json({
+        error: err.message,
+        ...(existing
+          ? {
+              run_id: existing.id,
+              expense_code: existing.expense_code,
+              run_by_name: existing.run_by_name,
+              per_unit_example: existing.per_unit_example,
+              share_percentage: existing.snapshots.map((s) => s.share_percentage),
+              existing_run: existing
+            }
+          : {})
+      });
+    }
     next(err);
   }
 });

@@ -5,6 +5,50 @@ function isValidMonth(month) {
   return /^\d{4}-\d{2}$/.test(month || '');
 }
 
+function shiftMonth(month, delta) {
+  const [year, mon] = month.split('-').map(Number);
+  const date = new Date(Date.UTC(year, mon - 1 + delta, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+// GET /api/v1/reports/trend?end_month=YYYY-MM&months=6
+router.get('/trend', async (req, res, next) => {
+  try {
+    const now = new Date();
+    const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const endMonth = req.query.end_month || current;
+    if (!isValidMonth(endMonth)) {
+      return res.status(400).json({ error: 'end_month must be YYYY-MM' });
+    }
+    const count = Math.min(Math.max(Number.parseInt(req.query.months, 10) || 6, 1), 24);
+    const months = Array.from({ length: count }, (_, i) => shiftMonth(endMonth, i - count + 1));
+    const startMonth = months[0];
+
+    const [rows] = await pool.query(
+      `SELECT DATE_FORMAT(transaction_date, '%Y-%m') AS month,
+              COUNT(*) AS expense_count,
+              COALESCE(SUM(amount), 0) AS total_amount
+       FROM expenses
+       WHERE DATE_FORMAT(transaction_date, '%Y-%m') BETWEEN ? AND ?
+       GROUP BY month`,
+      [startMonth, endMonth]
+    );
+    const byMonth = new Map(rows.map(r => [r.month, r]));
+    const data = months.map(m => {
+      const row = byMonth.get(m);
+      return {
+        month: m,
+        expense_count: Number(row?.expense_count || 0),
+        total_amount: Number(row?.total_amount || 0).toFixed(2)
+      };
+    });
+
+    res.json({ end_month: endMonth, currency: 'MYR', months, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/monthly', async (req, res, next) => {
   try {
     const { month } = req.query;

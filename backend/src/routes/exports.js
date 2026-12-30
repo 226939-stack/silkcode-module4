@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const ExcelJS = require('exceljs');
+const PDFDocument = require('pdfkit');
 const { Parser } = require('@json2csv/plainjs');
 const pool = require('../db');
 
@@ -54,11 +55,15 @@ router.get('/excel', async (req, res, next) => {
       return res.status(400).json({ error: 'month must be YYYY-MM' });
     }
     const rows = await fetchExpenses(month);
+    const expenseCode = (r) => {
+      const year = r.transaction_date ? String(r.transaction_date).slice(0, 4) : '';
+      return `EXP-${year}-${String(r.id).padStart(3, '0')}`;
+    };
 
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Expenses');
     sheet.columns = [
-      { header: 'ID', key: 'id', width: 8 },
+      { header: 'Expense Code', key: 'expense_code', width: 16 },
       { header: 'Transaction Date', key: 'transaction_date', width: 16 },
       { header: 'Category', key: 'category_name', width: 22 },
       { header: 'Cost Center', key: 'cost_center_name', width: 22 },
@@ -75,7 +80,7 @@ router.get('/excel', async (req, res, next) => {
 
     rows.forEach((r) => {
       sheet.addRow({
-        id: r.id,
+        expense_code: expenseCode(r),
         transaction_date: r.transaction_date,
         category_name: r.category_name,
         cost_center_name: r.cost_center_name,
@@ -112,8 +117,12 @@ router.get('/csv', async (req, res, next) => {
     }
     const rows = await fetchExpenses(month);
 
+    const expenseCode = (r) => {
+      const year = r.transaction_date ? String(r.transaction_date).slice(0, 4) : '';
+      return `EXP-${year}-${String(r.id).padStart(3, '0')}`;
+    };
     const fields = [
-      { label: 'ID', value: 'id' },
+      { label: 'Expense Code', value: expenseCode },
       { label: 'Transaction Date', value: 'transaction_date' },
       { label: 'Category', value: 'category_name' },
       { label: 'Cost Center', value: 'cost_center_name' },
@@ -135,6 +144,107 @@ router.get('/csv', async (req, res, next) => {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/pdf', async (req, res, next) => {
+  try {
+    const { month } = req.query;
+    if (month && !isValidMonth(month)) {
+      return res.status(400).json({ error: 'month must be YYYY-MM' });
+    }
+    const rows = await fetchExpenses(month);
+    const total = rows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const paid = rows.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0);
+    const filename = `expenses-${month || 'all'}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36 });
+    doc.pipe(res);
+
+    doc.font('Helvetica-Bold').fontSize(16).fillColor('#1C1917')
+      .text('IKES Nanding — Monthly Operating Expenses Report', 36, 36);
+    doc.font('Helvetica').fontSize(10).fillColor('#57534E')
+      .text(`Period: ${month || 'All months'}   |   Currency: MYR   |   Generated: ${todayStr()}`, 36, 58);
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#1C1917')
+      .text(`Transactions: ${rows.length}    Total: MYR ${total.toFixed(2)}    Paid: MYR ${paid.toFixed(2)}    Outstanding: MYR ${Math.max(total - paid, 0).toFixed(2)}`, 36, 76);
+
+    const cols = [
+      { label: 'Date', x: 36, width: 56 },
+      { label: 'Expense Code', x: 92, width: 68 },
+      { label: 'Category', x: 160, width: 84 },
+      { label: 'Cost centre', x: 244, width: 84 },
+      { label: 'Description', x: 328, width: 170 },
+      { label: 'Amount', x: 498, width: 56, align: 'right' },
+      { label: 'Paid', x: 554, width: 56, align: 'right' },
+      { label: 'Status', x: 610, width: 66 },
+      { label: 'Due date', x: 676, width: 56 },
+      { label: 'Overdue', x: 732, width: 44 }
+    ];
+
+    let y = 104;
+    function drawHeader() {
+      doc.rect(36, y - 4, 756, 20).fill('#F1F1EE');
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#1C1917');
+      cols.forEach(col => {
+        doc.text(col.label, col.x + 2, y, {
+          width: col.width - 4,
+          align: col.align || 'left',
+          lineBreak: false,
+          ellipsis: true
+        });
+      });
+      y += 22;
+    }
+
+    function ensureSpace() {
+      if (y > 530) {
+        doc.addPage();
+        y = 42;
+        drawHeader();
+      }
+    }
+
+    drawHeader();
+    if (!rows.length) {
+      doc.font('Helvetica').fontSize(10).fillColor('#57534E')
+        .text('No expenses recorded for this period.', 36, y + 8);
+    } else {
+      doc.font('Helvetica').fontSize(8).fillColor('#1C1917');
+      rows.forEach((r, idx) => {
+        ensureSpace();
+        if (idx % 2 === 1) doc.rect(36, y - 3, 756, 18).fill('#FAFAF8');
+        doc.fillColor('#1C1917');
+        const year = r.transaction_date ? String(r.transaction_date).slice(0, 4) : '';
+        const values = [
+          String(r.transaction_date || '').slice(0, 10),
+          `EXP-${year}-${String(r.id).padStart(3, '0')}`,
+          r.category_name || '',
+          r.cost_center_name || '',
+          r.description || '',
+          Number(r.amount || 0).toFixed(2),
+          Number(r.amount_paid || 0).toFixed(2),
+          r.payment_status || '',
+          r.due_date || '',
+          r.is_overdue ? 'Yes' : 'No'
+        ];
+        cols.forEach((col, i) => {
+          doc.text(String(values[i]), col.x + 2, y, {
+            width: col.width - 4,
+            align: col.align || 'left',
+            lineBreak: false,
+            ellipsis: true
+          });
+        });
+        y += 18;
+      });
+    }
+
+    doc.end();
   } catch (err) {
     next(err);
   }

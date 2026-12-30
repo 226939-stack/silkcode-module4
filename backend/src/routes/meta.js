@@ -5,7 +5,7 @@ const groups = ['Utilities', 'Premises', 'Equipment', 'Manpower & Admin', 'Trans
 const trim = value => typeof value === 'string' ? value.trim() : '';
 
 router.get('/users', async (req, res) => {
-  const [users] = await db.query('SELECT id, name, role FROM users ORDER BY id');
+  const [users] = await db.query('SELECT id, name, role, email FROM users ORDER BY id');
   res.json(users);
 });
 

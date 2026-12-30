@@ -100,7 +100,7 @@ async function sendReceipt(res, sql, param) {
 router.get(endpoint, (req, res) => sendReceipt(res,
   'SELECT a.file_path FROM expense_attachments a JOIN expenses e ON e.id = a.expense_id AND e.receipt_url = a.file_path WHERE e.id = ? LIMIT 1',
   req.params.id));
-router.get('/uploads/:name', (req, res) => sendReceipt(res,
+router.get(['/uploads/:name', '/api/uploads/:name'], (req, res) => sendReceipt(res,
   'SELECT file_path FROM expense_attachments WHERE file_path = ? LIMIT 1', '/uploads/' + req.params.name));
 
 module.exports = router;

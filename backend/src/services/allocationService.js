@@ -126,8 +126,21 @@ async function runAllocation({ expense_id, rule_id, run_by }) {
     );
     if (!items.length) throw new Error('Rule items not found');
 
+    const [[existingRun]] = await conn.query(
+      "SELECT id FROM cost_allocation_runs WHERE expense_id = ? AND status = 'Completed' LIMIT 1",
+      [expense_id]
+    );
+    if (existingRun) {
+      throw new Error(`Allocation already exists for this expense (run #${existingRun.id})`);
+    }
+
     const totalAmount = round2(expense.amount);
-    const shares = computeShares(totalAmount, items, rule.rule_type);
+    const shares = computeShares(totalAmount, items, rule.rule_type).map((share) => ({
+      ...share,
+      share_percentage: totalAmount > 0
+        ? Number(((share.allocated_amount / totalAmount) * 100).toFixed(2))
+        : 0
+    }));
 
     const [runResult] = await conn.query(
       `INSERT INTO cost_allocation_runs
@@ -159,12 +172,27 @@ async function runAllocation({ expense_id, rule_id, run_by }) {
 
     await conn.commit();
 
+    // Per-unit example for batch / product rules that carry a quantity weight.
+    let per_unit_example = null;
+    if (rule.rule_type === 'Batch' || rule.rule_type === 'Product') {
+      const quantity = Number(items[0].weight || 0);
+      if (quantity > 0) {
+        per_unit_example = {
+          target_name: shares[0].target_name,
+          quantity,
+          cost_per_unit: (shares[0].allocated_amount / quantity).toFixed(2)
+        };
+      }
+    }
+
     return {
       run_id: runId,
       expense_id,
       rule_id,
-      total_amount: totalAmount,
+      rule_name: rule.name,
+      total_amount: totalAmount.toFixed(2),
       currency: 'MYR',
+      per_unit_example,
       snapshots: shares
     };
   } catch (err) {
@@ -200,7 +228,17 @@ async function listAllocationsByMonth(month) {
 
 async function listRuns() {
   const [runs] = await pool.query(
-    `SELECT * FROM cost_allocation_runs ORDER BY id DESC LIMIT 100`
+    `SELECT r.*,
+            u.name AS run_by_name,
+            e.transaction_date,
+            e.description AS expense_description,
+            rule.name AS rule_name,
+            rule.rule_type
+     FROM cost_allocation_runs r
+     LEFT JOIN users u ON u.id = r.run_by
+     LEFT JOIN expenses e ON e.id = r.expense_id
+     LEFT JOIN cost_allocation_rules rule ON rule.id = r.rule_id
+     ORDER BY r.id DESC LIMIT 100`
   );
 
   const result = [];
@@ -209,7 +247,34 @@ async function listRuns() {
       `SELECT * FROM cost_allocation_snapshots WHERE run_id = ?`,
       [run.id]
     );
-    result.push({ ...run, snapshots });
+    const total = Number(run.total_amount || 0);
+    const shareRows = snapshots.map(s => ({
+      ...s,
+      share_percentage: total > 0 ? Number(((Number(s.allocated_amount) / total) * 100).toFixed(2)) : 0
+    }));
+    let per_unit_example = null;
+    if ((run.rule_type === 'Batch' || run.rule_type === 'Product') && shareRows[0]) {
+      const [ruleItems] = await pool.query(
+        `SELECT weight FROM cost_allocation_rule_items WHERE rule_id = ? ORDER BY id LIMIT 1`,
+        [run.rule_id]
+      );
+      const quantity = Number(ruleItems[0]?.weight || 0);
+      if (quantity > 0) {
+        per_unit_example = {
+          target_name: shareRows[0].target_name,
+          quantity,
+          cost_per_unit: (Number(shareRows[0].allocated_amount) / quantity).toFixed(2)
+        };
+      }
+    }
+    const year = run.transaction_date ? String(run.transaction_date).slice(0, 4) : '';
+    result.push({
+      ...run,
+      total_amount: total.toFixed(2),
+      expense_code: year ? `EXP-${year}-${String(run.expense_id).padStart(3, '0')}` : `EXP-${String(run.expense_id).padStart(3, '0')}`,
+      per_unit_example,
+      snapshots: shareRows
+    });
   }
 
   return result;

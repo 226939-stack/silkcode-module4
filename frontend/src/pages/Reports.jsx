@@ -1,322 +1,299 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
+  Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis
 } from 'recharts'
-import PageHeader from '../components/PageHeader'
-import Panel from '../components/Panel'
-import StatCard from '../components/StatCard'
-import StatusBadge from '../components/StatusBadge'
-import MonthNav from '../components/MonthNav'
-import StateBlock from '../components/StateBlock'
-import { useAsyncData } from '../hooks/useAsyncData'
 import {
-  getMonthlyReport,
-  getByCategory,
-  getByCostCenter,
-  exportExcelUrl,
-  exportCsvUrl,
+  downloadExport, getByCategory, getByCostCenter, getMonthlyReport
 } from '../api/reports'
-import { CHART_COLORS, currentMonth, formatRM, formatNumber, monthLabel, toNumber } from '../utils/format'
-import { downloadMonthlyReportPdf } from '../utils/pdfReport'
-import '../styles/m4.css'
+import Icon from '../components/Icon'
+import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import StatusBadge from '../components/StatusBadge'
+import { currentMonth, formatNumber, monthLabel, shiftMonth } from '../utils/format'
 
-const STATUS_ORDER = ['Paid', 'Partially Paid', 'Approved', 'Pending']
-const TOOLTIP_STYLE = { borderRadius: 10, borderColor: '#dfe6e2', fontSize: 12.5 }
+const CHART_COLORS = ['#FFB38A', '#14B8A6', '#A3E635', '#FFC4A3', '#94A3B8', '#C4B5FD', '#F9A8D4']
+
+function shortLabel(name, max = 13) {
+  const text = String(name || '')
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
 
 export default function Reports() {
-  const [month, setMonth] = useState(currentMonth())
-  const [exporting, setExporting] = useState(false)
+  const current = currentMonth()
+  const [month, setMonth] = useState(current)
+  const [selectedMonth, setSelectedMonth] = useState(current)
+  const [data, setData] = useState(null)
+  const [viewState, setViewState] = useState('ready')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [exporting, setExporting] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
 
-  const loadReport = useCallback(async () => {
-    const [monthly, byCategory, byCostCenter] = await Promise.all([
-      getMonthlyReport(month),
-      getByCategory(month),
-      getByCostCenter(month),
-    ])
-    return {
-      monthly,
-      byCategory: byCategory.data || [],
-      byCostCenter: byCostCenter.data || [],
-    }
-  }, [month])
+  const months = useMemo(() => Array.from({ length: 6 }, (_, i) => shiftMonth(current, -i)), [current])
 
-  const { loading, error, data, reload } = useAsyncData(loadReport, month)
-
-  const categoryRows = useMemo(
-    () => (data?.byCategory || []).map((row) => ({ ...row, value: toNumber(row.total_amount) })),
-    [data]
-  )
-  const centerRows = useMemo(
-    () => (data?.byCostCenter || []).map((row) => ({ ...row, value: toNumber(row.total_amount) })),
-    [data]
-  )
-  const statusRows = useMemo(() => {
-    const rows = data?.monthly?.by_payment_status || []
-    return [...rows].sort(
-      (a, b) => STATUS_ORDER.indexOf(a.payment_status) - STATUS_ORDER.indexOf(b.payment_status)
-    )
-  }, [data])
-
-  const total = toNumber(data?.monthly?.total_amount)
-  const paid = toNumber(data?.monthly?.total_paid)
-  const outstanding = toNumber(data?.monthly?.total_outstanding)
-  const count = toNumber(data?.monthly?.expense_count)
-  const hasData = count > 0
-
-  async function handleExportPdf() {
-    if (!data || exporting) return
-    setExporting(true)
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
     try {
-      await downloadMonthlyReportPdf({ month, ...data })
+      const [monthly, categories, centres] = await Promise.all([
+        getMonthlyReport(selectedMonth),
+        getByCategory(selectedMonth),
+        getByCostCenter(selectedMonth),
+      ])
+      setData({
+        monthly,
+        categories: (categories.data || []).map((r) => ({ ...r, total_amount: Number(r.total_amount || 0) })),
+        centres: (centres.data || []).map((r) => ({ ...r, total_amount: Number(r.total_amount || 0) })),
+      })
+    } catch (err) {
+      setError(err.message || 'Unable to load monthly report')
     } finally {
-      setExporting(false)
+      setLoading(false)
+    }
+  }, [selectedMonth])
+
+  useEffect(() => { load() }, [load, refreshKey])
+
+  async function handleExport(kind) {
+    setExporting(kind)
+    setNotice('')
+    try {
+      const filename = await downloadExport(kind, selectedMonth)
+      setNotice(`Downloaded ${filename}`)
+    } catch (err) {
+      setNotice(err.message || `Unable to export ${kind.toUpperCase()}`)
+    } finally {
+      setExporting('')
     }
   }
 
+  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const hasExpenses = Boolean(data && Number(data.monthly.expense_count) > 0)
+  const centreTotal = data ? data.centres.reduce((sum, r) => sum + Number(r.total_amount || 0), 0) : 0
+
   return (
-    <div className="m4-page">
-      <PageHeader
-        eyebrow="F08 · Monthly Reports & Analytics"
-        title="Monthly Reports"
-        subtitle="Compare monthly spending by category and cost centre, review payment status and export a report for management."
-        actions={
-          <div className="m4-toolbar">
-            <MonthNav value={month} onChange={setMonth} />
-            <a className="m4-btn m4-btn-secondary" href={exportCsvUrl(month)}>
-              CSV
-            </a>
-            <a className="m4-btn m4-btn-secondary" href={exportExcelUrl(month)}>
-              Excel
-            </a>
-            <button
-              type="button"
-              className="m4-btn"
-              onClick={handleExportPdf}
-              disabled={!data || exporting}
+    <>
+      <div className="sc-page-head">
+        <div>
+          <h1 className="sc-h1">Reports</h1>
+          <p className="sc-subtitle">Monthly breakdown by expense category and cost centre.</p>
+        </div>
+      </div>
+
+      <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
+
+      <section className="sc-card sc-card-pad">
+        <div className="sc-inline-form row">
+          <label className="sc-field" style={{ '--sc-flex': '1 1 220px' }}>
+            <span className="sc-label-sm">Report Month (YYYY-MM)</span>
+            <select
+              className="sc-select"
+              aria-label="Report month"
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
             >
-              {exporting ? 'Preparing PDF...' : 'Export PDF report'}
+              {months.map((m) => (
+                <option key={m} value={m}>{monthLabel(m)} ({m})</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="sc-pill-btn sc-pill-primary"
+            onClick={() => { setSelectedMonth(month); setViewState('ready'); setNotice(''); setRefreshKey((k) => k + 1) }}
+          >
+            <Icon name="refresh" size={18} />
+            <span>Load</span>
+          </button>
+          <div className="sc-export-actions" style={{ marginLeft: 'auto' }}>
+            <button type="button" className="sc-pill-btn sc-pill-secondary" disabled={Boolean(exporting)} onClick={() => handleExport('pdf')}>
+              <Icon name="picture_as_pdf" size={18} />
+              <span>{exporting === 'pdf' ? 'Exporting...' : 'Export PDF'}</span>
+            </button>
+            <button type="button" className="sc-pill-btn sc-pill-secondary" disabled={Boolean(exporting)} onClick={() => handleExport('excel')}>
+              <Icon name="download" size={18} />
+              <span>{exporting === 'excel' ? 'Exporting...' : 'Export Excel'}</span>
+            </button>
+            <button type="button" className="sc-pill-btn sc-pill-secondary" disabled={Boolean(exporting)} onClick={() => handleExport('csv')}>
+              <Icon name="download" size={18} />
+              <span>{exporting === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
             </button>
           </div>
-        }
-      />
+        </div>
+        {notice && (
+          <p className="sc-hint" style={{ marginTop: 12, color: notice.startsWith('Downloaded') ? 'var(--sc-success)' : 'var(--sc-danger)' }}>
+            {notice}
+          </p>
+        )}
+      </section>
 
-      <StateBlock loading={loading} error={error} onRetry={reload}>
-        {data && (
-          <>
-            <div className="m4-grid m4-grid-4 m4-section">
-              <StatCard
-                label="Total expenses"
-                value={formatRM(total)}
-                hint={`${monthLabel(month)} · ${formatNumber(count)} transaction(s)`}
-              />
-              <StatCard
-                label="Amount paid"
-                value={formatRM(paid)}
-                hint={total > 0 ? `${((paid / total) * 100).toFixed(1)}% of total` : '-'}
-                tone="good"
-              />
-              <StatCard
-                label="Outstanding"
-                value={formatRM(outstanding)}
-                hint="Unpaid or partly paid expenses"
-                tone={outstanding > 0 ? 'warn' : 'good'}
-              />
-              <StatCard
-                label="Average per transaction"
-                value={count > 0 ? formatRM(total / count) : 'RM 0.00'}
-                hint="Total expenses ÷ transactions"
-              />
-            </div>
+      {effective === 'loading' && <LoadingState label="Loading monthly report..." />}
+      {effective === 'error' && <ErrorState title="Unable to load report" message={error} onRetry={() => { setViewState('ready'); load() }} />}
+      {effective === 'empty' && (
+        <EmptyState
+          title="No report data available"
+          description={`No expenses were recorded in ${selectedMonth}. Select another month or record a new expense.`}
+          icon="bar_chart"
+        />
+      )}
 
-            <div className="m4-grid m4-grid-2 m4-section">
-              <Panel
-                title="Spending by Category"
-                subtitle="Total expense amount per expense category (MYR)"
-              >
-                {categoryRows.length === 0 ? (
-                  <div className="m4-state m4-state-empty">
-                    No expenses recorded for {monthLabel(month)}.
-                  </div>
-                ) : (
-                  <div
-                    className="m4-chart"
-                    style={{ height: Math.max(240, categoryRows.length * 34 + 40) }}
-                  >
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={categoryRows}
-                        layout="vertical"
-                        margin={{ top: 4, right: 18, bottom: 4, left: 8 }}
-                        barSize={15}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5ece8" />
-                        <XAxis
-                          type="number"
-                          tick={{ fontSize: 11, fill: '#667871' }}
-                          tickFormatter={(value) => formatNumber(value)}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <YAxis
-                          type="category"
-                          dataKey="category_name"
-                          width={128}
-                          tick={{ fontSize: 11.5, fill: '#33463f' }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip
-                          formatter={(value) => [formatRM(value), 'Amount']}
-                          contentStyle={TOOLTIP_STYLE}
-                          cursor={{ fill: 'rgba(14, 107, 80, 0.06)' }}
-                        />
-                        <Bar dataKey="value" name="Amount" radius={[0, 5, 5, 0]}>
-                          {categoryRows.map((row, index) => (
-                            <Cell
-                              key={row.category_id ?? index}
-                              fill={CHART_COLORS[index % CHART_COLORS.length]}
-                            />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </Panel>
+      {effective === 'ready' && data && !hasExpenses && (
+        <EmptyState
+          title={`No expenses in ${monthLabel(selectedMonth)}`}
+          description="Export buttons remain available for the selected period, or choose a month with recorded expenses."
+          icon="bar_chart"
+        />
+      )}
 
-              <Panel
-                title="Spending by Cost Centre"
-                subtitle="Share of this month's total expenses across cost centres"
-              >
-                {centerRows.length === 0 ? (
-                  <div className="m4-state m4-state-empty">
-                    No expenses recorded for {monthLabel(month)}.
-                  </div>
-                ) : (
-                  <div className="m4-donut-wrap">
-                    <div className="m4-chart m4-chart-donut">
+      {effective === 'ready' && data && hasExpenses && (
+        <>
+          <section className="sc-three-grid" aria-label="Monthly summary">
+            <article className="sc-card sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Total Expenses (MYR)</span>
+                <Icon name="payments" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(data.monthly.total_amount, 2)}</p>
+                <p className="sc-stat-meta">{data.monthly.expense_count} transactions in {selectedMonth}</p>
+              </div>
+            </article>
+            <article className="sc-card sc-card-teal sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Total Paid (MYR)</span>
+                <Icon name="check_circle" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(data.monthly.total_paid, 2)}</p>
+                <p className="sc-stat-meta">Recorded payments for the month</p>
+              </div>
+            </article>
+            <article className="sc-card sc-card-pink sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Outstanding (MYR)</span>
+                <Icon name="schedule" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(data.monthly.total_outstanding, 2)}</p>
+                <p className="sc-stat-meta">Remaining balance to be paid</p>
+              </div>
+            </article>
+          </section>
+
+          <div className="sc-chart-grid">
+            <article className="sc-card">
+              <div className="sc-card-head">
+                <div>
+                  <h2 className="sc-h2">Expenses By Category</h2>
+                  <p className="sc-hint">Total amount (MYR) per category</p>
+                </div>
+                <span className="sc-tag">{data.categories.length} categories</span>
+              </div>
+              <div className="sc-card-body">
+                <div className="sc-chart-box tall">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={data.categories} margin={{ top: 16, right: 12, left: 0, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="4 4" stroke="#E6E6E2" vertical={false} />
+                      <XAxis dataKey="category_name" tickFormatter={(v) => shortLabel(v, 12)} tick={{ fontSize: 11, fill: '#57534E' }} interval={0} />
+                      <YAxis tick={{ fontSize: 11, fill: '#6B7280' }} tickFormatter={(v) => formatNumber(v, 0)} width={48} />
+                      <Tooltip formatter={(v) => `MYR ${formatNumber(v, 2)}`} />
+                      <Bar dataKey="total_amount" name="Amount (MYR)" fill="#FFB38A" radius={[8, 8, 0, 0]} maxBarSize={56} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </article>
+
+            <article className="sc-card">
+              <div className="sc-card-head">
+                <div>
+                  <h2 className="sc-h2">Expenses By Cost Centre</h2>
+                  <p className="sc-hint">Share of total monthly spend</p>
+                </div>
+                <span className="sc-tag">{data.centres.length} centres</span>
+              </div>
+              <div className="sc-card-body">
+                <div className="sc-chart-box tall">
+                  <div className="sc-donut-wrap" style={{ height: '100%' }}>
+                    <div style={{ width: 180, height: 180, flexShrink: 0 }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
                           <Pie
-                            data={centerRows}
-                            dataKey="value"
+                            data={data.centres}
+                            dataKey="total_amount"
                             nameKey="cost_center_name"
-                            innerRadius="58%"
-                            outerRadius="88%"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={48}
+                            outerRadius={78}
                             paddingAngle={2}
-                            stroke="#ffffff"
-                            strokeWidth={2}
+                            isAnimationActive={false}
                           >
-                            {centerRows.map((row, index) => (
-                              <Cell
-                                key={row.cost_center_id ?? index}
-                                fill={CHART_COLORS[index % CHART_COLORS.length]}
-                              />
+                            {data.centres.map((entry, idx) => (
+                              <Cell key={entry.cost_center_id || idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
                             ))}
                           </Pie>
-                          <Tooltip
-                            formatter={(value) => [formatRM(value), 'Amount']}
-                            contentStyle={TOOLTIP_STYLE}
-                          />
+                          <Tooltip formatter={(v) => `MYR ${formatNumber(v, 2)}`} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
-                    <ul className="m4-legend">
-                      {centerRows.map((row, index) => (
-                        <li key={row.cost_center_id ?? index}>
-                          <span
-                            className="m4-dot"
-                            style={{ background: CHART_COLORS[index % CHART_COLORS.length] }}
-                          />
-                          <span className="m4-legend-name">{row.cost_center_name}</span>
-                          <span className="m4-legend-value">{formatRM(row.value)}</span>
-                          <span className="m4-legend-pct">
-                            {total > 0 ? `${((row.value / total) * 100).toFixed(1)}%` : '-'}
+                    <div className="sc-legend" style={{ maxWidth: 220 }}>
+                      {data.centres.map((row, idx) => (
+                        <div className="sc-legend-row" key={row.cost_center_id || idx}>
+                          <span className="sc-legend-label">
+                            <span className="sc-legend-dot" style={{ background: CHART_COLORS[idx % CHART_COLORS.length] }} />
+                            <span>{row.cost_center_name}</span>
                           </span>
-                        </li>
+                          <span className="sc-legend-pct">
+                            {centreTotal > 0 ? `${((Number(row.total_amount) / centreTotal) * 100).toFixed(1)}%` : '0.0%'}
+                          </span>
+                        </div>
                       ))}
-                    </ul>
+                    </div>
                   </div>
-                )}
-              </Panel>
-            </div>
+                </div>
+              </div>
+            </article>
+          </div>
 
-            <div className="m4-grid m4-grid-2 m4-section">
-              <Panel
-                title="Payment Status Breakdown"
-                subtitle="Expenses and amounts grouped by payment status this month"
-              >
-                {statusRows.length === 0 ? (
-                  <div className="m4-state m4-state-empty">No payment records for this month.</div>
-                ) : (
-                  <ul className="m4-bars">
-                    {statusRows.map((row) => {
-                      const amount = toNumber(row.total_amount)
-                      const pct = total > 0 ? Math.min(100, (amount / total) * 100) : 0
-                      return (
-                        <li key={row.payment_status} className="m4-bar-row">
-                          <div className="m4-bar-head">
-                            <StatusBadge status={row.payment_status} />
-                            <span className="m4-bar-count">{row.expense_count} record(s)</span>
-                            <strong className="m4-bar-amount">{formatRM(amount)}</strong>
-                          </div>
-                          <div className="m4-progress">
-                            <span className="m4-progress-fill" style={{ width: `${pct}%` }} />
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </Panel>
-
-              <Panel title="Monthly Summary" subtitle="Key figures for the selected month">
-                <dl className="m4-kv">
-                  <div>
-                    <dt>Total expenses</dt>
-                    <dd>{formatRM(total)}</dd>
-                  </div>
-                  <div>
-                    <dt>Amount paid</dt>
-                    <dd>{formatRM(paid)}</dd>
-                  </div>
-                  <div>
-                    <dt>Outstanding balance</dt>
-                    <dd>{formatRM(outstanding)}</dd>
-                  </div>
-                  <div>
-                    <dt>Number of transactions</dt>
-                    <dd>{formatNumber(count)}</dd>
-                  </div>
-                  <div>
-                    <dt>Average per transaction</dt>
-                    <dd>{count > 0 ? formatRM(total / count) : 'RM 0.00'}</dd>
-                  </div>
-                  <div>
-                    <dt>Currency</dt>
-                    <dd>MYR (Malaysian Ringgit)</dd>
-                  </div>
-                </dl>
-                {!hasData && (
-                  <p className="m4-note">
-                    No expenses were posted in {monthLabel(month)}. Use the month selector above to view
-                    another period.
-                  </p>
-                )}
-              </Panel>
+          <article className="sc-card" style={{ overflow: 'hidden' }}>
+            <div className="sc-card-head">
+              <div>
+                <h2 className="sc-h2">Monthly Summary by Payment Status</h2>
+                <p className="sc-hint">{monthLabel(selectedMonth)} ({selectedMonth}) · Currency: MYR</p>
+              </div>
+              <span className="sc-tag">Exports include Expense Code and all amounts</span>
             </div>
-          </>
-        )}
-      </StateBlock>
-    </div>
+            <div className="sc-table-wrap">
+              <table className="sc-table" style={{ minWidth: 420 }}>
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th className="num">Transactions</th>
+                    <th className="num">Amount (MYR)</th>
+                    <th className="num">Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.monthly.by_payment_status || []).map((row) => (
+                    <tr key={row.payment_status}>
+                      <td><StatusBadge status={row.payment_status} /></td>
+                      <td className="num">{row.expense_count}</td>
+                      <td className="num">{formatNumber(row.total_amount, 2)}</td>
+                      <td className="num">
+                        {Number(data.monthly.total_amount) > 0
+                          ? `${((Number(row.total_amount) / Number(data.monthly.total_amount)) * 100).toFixed(1)}%`
+                          : '0.0%'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </>
   )
 }

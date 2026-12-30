@@ -1,168 +1,168 @@
-import { useCallback, useState } from 'react'
-import PageHeader from '../components/PageHeader'
-import Panel from '../components/Panel'
-import StateBlock from '../components/StateBlock'
-import StatusBadge from '../components/StatusBadge'
-import { useAsyncData } from '../hooks/useAsyncData'
-import { listCostCenters, listExpenseCategories } from '../api/meta'
+import { useCallback, useEffect, useState } from 'react'
 import { request } from '../api/client'
-import '../styles/m4.css'
+import { listCostCenters } from '../api/meta'
+import { getByCostCenter } from '../api/reports'
+import Icon from '../components/Icon'
+import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import StatusBadge from '../components/StatusBadge'
+import { currentMonth, formatNumber, monthLabel } from '../utils/format'
 
 export default function CostCenters() {
+  const month = currentMonth()
+  const [data, setData] = useState(null)
   const [form, setForm] = useState({ name: '', description: '' })
   const [saving, setSaving] = useState(false)
-  const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
+  const [viewState, setViewState] = useState('ready')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
 
-  const loadCenters = useCallback(() => listCostCenters(), [])
-  const centersState = useAsyncData(loadCenters, 'cost-centers')
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [centers, report] = await Promise.all([listCostCenters(), getByCostCenter(month)])
+      setData({ centers, spend: report.data || [] })
+    } catch (err) {
+      setError(err.message || 'Unable to load cost centres')
+    } finally {
+      setLoading(false)
+    }
+  }, [month])
 
-  const loadCategories = useCallback(() => listExpenseCategories(), [])
-  const categoriesState = useAsyncData(loadCategories, 'expense-categories')
+  useEffect(() => { load() }, [load, refreshKey])
 
-  const centers = centersState.data || []
-  const categories = categoriesState.data || []
-  const activeCount = centers.filter((center) => center.is_active !== 0 && center.is_active !== false).length
-
-  async function handleSubmit(event) {
+  async function handleAdd(event) {
     event.preventDefault()
-    setFormError('')
     setNotice('')
-    const name = form.name.trim()
-    if (!name) {
-      setFormError('Cost centre name is required.')
+    if (!form.name.trim()) {
+      setNotice('Cost centre name is required.')
       return
     }
     setSaving(true)
     try {
       await request('/v1/cost-centers', {
         method: 'POST',
-        body: { name, description: form.description.trim() || null },
+        body: { name: form.name.trim(), description: form.description.trim() || null },
       })
-      setNotice(`Cost centre "${name}" added.`)
       setForm({ name: '', description: '' })
-      centersState.reload()
+      setNotice(`Cost centre "${form.name.trim()}" added.`)
+      load()
     } catch (err) {
-      setFormError(err.message || 'Could not add the cost centre.')
+      setNotice(err.message || 'Unable to add cost centre')
     } finally {
       setSaving(false)
     }
   }
 
+  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data?.centers?.length ? 'empty' : viewState
+  const spendMap = new Map((data?.spend || []).map((r) => [Number(r.cost_center_id), r]))
+  const activeCount = (data?.centers || []).filter((c) => c.is_active !== 0 && c.is_active !== false).length
+
   return (
-    <div className="m4-page">
-      <PageHeader
-        eyebrow="F10 · Cost Centre Management"
-        title="Cost Centres"
-        subtitle="Maintain the cost centres used to classify expenses and allocate shared costs: Central Kitchen, MyKiosk, Catering, Community Programmes and General Administration."
-      />
+    <>
+      <div className="sc-page-head">
+        <div>
+          <h1 className="sc-h1">Cost Centres</h1>
+          <p className="sc-subtitle">Operating units across IKES Nanding that track utilities and expenses.</p>
+        </div>
+      </div>
 
-      <div className="m4-grid m4-grid-2 m4-section">
-        <Panel
-          title={`Registered Cost Centres (${centers.length})`}
-          subtitle={`${activeCount} active cost centre(s) available for expenses and budgets`}
-          actions={
-            <button type="button" className="m4-btn m4-btn-ghost m4-btn-sm" onClick={centersState.reload}>
-              Refresh
-            </button>
-          }
-        >
-          <StateBlock
-            loading={centersState.loading}
-            error={centersState.error}
-            onRetry={centersState.reload}
-            empty={centers.length === 0}
-            emptyText="No cost centres found."
-          >
-            <div className="m4-cc-grid">
-              {centers.map((center) => (
-                <article key={center.id} className="m4-cc-card">
-                  <div className="m4-cc-head">
-                    <span className="m4-cc-id">CC-{String(center.id).padStart(2, '0')}</span>
-                    <StatusBadge status={center.is_active === 0 || center.is_active === false ? 'Inactive' : 'Active'} />
-                  </div>
-                  <h3 className="m4-cc-name">{center.name}</h3>
-                  <p className="m4-muted">{center.description || 'No description provided.'}</p>
-                </article>
-              ))}
+      <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
+
+      {effective === 'loading' && <LoadingState label="Loading cost centres..." />}
+      {effective === 'error' && <ErrorState title="Unable to load cost centres" message={error} onRetry={() => { setViewState('ready'); load() }} />}
+      {effective === 'empty' && (
+        <EmptyState title="No cost centres found" description="Add the first operating cost centre below." icon="storefront" />
+      )}
+
+      {effective === 'ready' && data && (
+        <>
+          <div className="sc-note teal">
+            <Icon name="storefront" size={20} />
+            <p>
+              {activeCount} active operating cost centres · Monthly spend shown for {monthLabel(month)} ({month}).
+            </p>
+          </div>
+
+          <article className="sc-card" style={{ overflow: 'hidden' }}>
+            <div className="sc-card-head">
+              <div>
+                <h2 className="sc-h2">Registered Cost Centres</h2>
+                <p className="sc-hint">Used to classify expenses, budgets and shared allocation targets</p>
+              </div>
+              <span className="sc-tag">{data.centers.length} centres</span>
             </div>
-          </StateBlock>
-        </Panel>
+            {viewState === 'empty' ? (
+              <p className="sc-card-body sc-hint">No cost centres to display.</p>
+            ) : (
+              <div className="sc-table-wrap">
+                <table className="sc-table" style={{ minWidth: 620 }}>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Description</th>
+                      <th className="num">Monthly Spend (MYR)</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.centers.map((center) => {
+                      const spend = spendMap.get(Number(center.id))
+                      return (
+                        <tr key={center.id}>
+                          <td>{center.name}</td>
+                          <td style={{ color: 'var(--sc-text-secondary)' }}>{center.description || '-'}</td>
+                          <td className="num">{formatNumber(spend?.total_amount || 0, 2)}</td>
+                          <td><StatusBadge status={center.is_active === 0 || center.is_active === false ? 'Inactive' : 'Active'} /></td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </article>
 
-        <Panel
-          title="Add Cost Centre"
-          subtitle="New cost centres become available immediately for expense entry and budgets"
-        >
-          <form className="m4-form" onSubmit={handleSubmit}>
-            <div className="m4-form-grid">
-              <label className="m4-field">
-                <span>Cost centre name</span>
+          <article className="sc-card sc-card-pad">
+            <h2 className="sc-h2" style={{ marginBottom: 4 }}>Add Cost Centre</h2>
+            <p className="sc-hint" style={{ marginBottom: 16 }}>
+              New cost centres become available immediately for expense entry and budgets.
+            </p>
+            <form className="sc-inline-form row" onSubmit={handleAdd}>
+              <label className="sc-field" style={{ '--sc-flex': '1 1 200px' }}>
+                <span className="sc-label-sm">Name</span>
                 <input
-                  className="m4-input"
+                  className="sc-input"
                   type="text"
                   placeholder="e.g. Central Kitchen"
                   value={form.name}
-                  onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+                  onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                 />
               </label>
-              <label className="m4-field">
-                <span>Description</span>
+              <label className="sc-field" style={{ '--sc-flex': '2 1 260px' }}>
+                <span className="sc-label-sm">Description</span>
                 <input
-                  className="m4-input"
+                  className="sc-input"
                   type="text"
-                  placeholder="e.g. Food and snack production"
+                  placeholder="e.g. Main food preparation, baking, and packaging facility"
                   value={form.description}
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, description: event.target.value }))
-                  }
+                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                 />
               </label>
-            </div>
-            <div className="m4-form-actions">
-              <button type="submit" className="m4-btn" disabled={saving}>
-                {saving ? 'Saving...' : 'Add cost centre'}
+              <button type="submit" className="sc-pill-btn sc-pill-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Add Cost Centre'}
               </button>
-            </div>
-          </form>
-          {formError && <p className="m4-alert m4-alert-error">{formError}</p>}
-          {notice && <p className="m4-alert m4-alert-success">{notice}</p>}
-        </Panel>
-      </div>
-
-      <Panel
-        className="m4-section"
-        title={`Expense Categories (${categories.length})`}
-        subtitle="Read-only reference list of expense categories grouped by parent group"
-      >
-        <StateBlock
-          loading={categoriesState.loading}
-          error={categoriesState.error}
-          onRetry={categoriesState.reload}
-          empty={categories.length === 0}
-          emptyText="No expense categories found."
-        >
-          <div className="m4-table-wrap">
-            <table className="m4-table">
-              <thead>
-                <tr>
-                  <th>Category</th>
-                  <th>Parent group</th>
-                </tr>
-              </thead>
-              <tbody>
-                {categories.map((category) => (
-                  <tr key={category.id}>
-                    <td className="m4-strong">{category.name}</td>
-                    <td>
-                      <span className="m4-badge m4-badge-neutral">{category.parent_group}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </StateBlock>
-      </Panel>
-    </div>
+            </form>
+            {notice && (
+              <p className="sc-hint" style={{ marginTop: 12, color: notice.startsWith('Cost centre') ? 'var(--sc-success)' : 'var(--sc-danger)' }}>
+                {notice}
+              </p>
+            )}
+          </article>
+        </>
+      )}
+    </>
   )
 }

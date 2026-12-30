@@ -1,332 +1,214 @@
-import { Fragment, useCallback, useState } from 'react'
-import PageHeader from '../components/PageHeader'
-import Panel from '../components/Panel'
-import StatCard from '../components/StatCard'
-import StateBlock from '../components/StateBlock'
-import StatusBadge from '../components/StatusBadge'
-import { useAsyncData } from '../hooks/useAsyncData'
-import { getReminders } from '../api/payments'
+import { useCallback, useEffect, useState } from 'react'
 import { updatePayment } from '../api/expenses'
-import { daysFromToday, formatDate, formatRM, toNumber } from '../utils/format'
-import '../styles/m4.css'
+import { getReminders } from '../api/payments'
+import Icon from '../components/Icon'
+import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { PaymentBadge } from '../components/StatusBadge'
+import { currency, daysFromToday, expenseCode, formatDate, formatNumber, toNumber } from '../utils/format'
 
-const DAY_OPTIONS = [3, 7, 14, 30]
+const outstandingOf = (bill) => Math.max(toNumber(bill.amount) - toNumber(bill.amount_paid), 0)
 
-function BillTable({
-  bills,
-  busyId,
-  editState,
-  emptyText,
-  onOpenEdit,
-  onCancelEdit,
-  onEditChange,
-  onSaveEdit,
-  onMarkPaid,
-}) {
-  if (bills.length === 0) {
-    return <div className="m4-state m4-state-empty">{emptyText}</div>
+function BillCards({ bills, tab, busyId, onMarkPaid }) {
+  if (!bills.length) {
+    return (
+      <EmptyState
+        title={tab === 'upcoming' ? 'No upcoming bills' : 'No overdue bills'}
+        description={tab === 'upcoming'
+          ? 'All bills within the selected window are settled.'
+          : 'Every bill with a due date is paid or still within its due date.'}
+        icon={tab === 'upcoming' ? 'check_circle' : 'verified'}
+      />
+    )
   }
-  return (
-    <div className="m4-table-wrap">
-      <table className="m4-table">
-        <thead>
-          <tr>
-            <th>Due date</th>
-            <th>Bill</th>
-            <th>Cost centre</th>
-            <th>Status</th>
-            <th className="m4-num">Amount</th>
-            <th className="m4-num">Outstanding</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bills.map((bill) => {
-            const amount = toNumber(bill.amount)
-            const paid = toNumber(bill.amount_paid)
-            const outstanding = Math.max(amount - paid, 0)
-            const delta = daysFromToday(bill.due_date)
-            const timing = delta < 0 ? `${Math.abs(delta)} day(s) overdue` : delta === 0 ? 'Due today' : `Due in ${delta} day(s)`
-            const editing = editState && editState.id === bill.id
-            return (
-              <Fragment key={bill.id}>
-                <tr>
-                  <td>
-                    <div className="m4-strong">{formatDate(bill.due_date)}</div>
-                    <div className={delta < 0 ? 'm4-timing m4-timing-late' : 'm4-timing'}>
-                      {timing}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="m4-strong">{bill.description || '(no description)'}</div>
-                    <div className="m4-muted">
-                      {bill.supplier || 'No supplier'} · {bill.category_name || 'Uncategorised'}
-                    </div>
-                  </td>
-                  <td>{bill.cost_center_name || '-'}</td>
-                  <td>
-                    <StatusBadge status={bill.is_overdue ? 'Overdue' : bill.payment_status} />
-                  </td>
-                  <td className="m4-num">{formatRM(amount)}</td>
-                  <td className="m4-num m4-strong">{formatRM(outstanding)}</td>
-                  <td>
-                    <div className="m4-row-actions">
-                      <button
-                        type="button"
-                        className="m4-btn m4-btn-sm"
-                        disabled={busyId === bill.id}
-                        onClick={() => onMarkPaid(bill)}
-                      >
-                        Mark as paid
-                      </button>
-                      <button
-                        type="button"
-                        className="m4-btn m4-btn-secondary m4-btn-sm"
-                        disabled={busyId === bill.id}
-                        onClick={() => onOpenEdit(bill)}
-                      >
-                        Partial / other...
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-                {editing && (
-                  <tr className="m4-edit-row">
-                    <td colSpan={7}>
-                      <div className="m4-inline-editor">
-                        <label className="m4-field">
-                          <span>Amount paid (RM)</span>
-                          <input
-                            className="m4-input"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={editState.amount_paid}
-                            onChange={(event) =>
-                              onEditChange({ ...editState, amount_paid: event.target.value })
-                            }
-                          />
-                        </label>
-                        <label className="m4-field">
-                          <span>New payment status</span>
-                          <select
-                            className="m4-select"
-                            value={editState.payment_status}
-                            onChange={(event) =>
-                              onEditChange({ ...editState, payment_status: event.target.value })
-                            }
-                          >
-                            <option value="Partially Paid">Partially Paid</option>
-                            <option value="Paid">Paid</option>
-                            <option value="Approved">Approved</option>
-                            <option value="Pending">Pending</option>
-                          </select>
-                        </label>
-                        <button
-                          type="button"
-                          className="m4-btn m4-btn-sm"
-                          disabled={busyId === bill.id}
-                          onClick={() => onSaveEdit(bill)}
-                        >
-                          Save payment
-                        </button>
-                        <button
-                          type="button"
-                          className="m4-btn m4-btn-ghost m4-btn-sm"
-                          onClick={onCancelEdit}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
+  return bills.map((bill) => {
+    const delta = daysFromToday(bill.due_date)
+    const timing = tab === 'overdue'
+      ? `${Math.abs(delta)} day(s) overdue`
+      : delta === 0 ? 'Due today' : `${delta} day(s) remaining`
+    return (
+      <article className={`sc-reminder-card ${tab}`} key={bill.id}>
+        <div>
+          <p className="sc-reminder-title">
+            <span className="sc-code">{expenseCode(bill.id, bill.transaction_date)}</span> · {bill.description || bill.category_name}
+          </p>
+          <p className={`sc-reminder-meta ${tab === 'overdue' ? 'overdue' : ''}`}>
+            Due: {formatDate(bill.due_date)} · {timing} · {bill.cost_center_name || '-'}
+            {bill.supplier ? ` · ${bill.supplier}` : ''}
+          </p>
+        </div>
+        <div className="sc-reminder-right">
+          <span className={`sc-reminder-amount ${tab === 'overdue' ? 'overdue' : ''}`}>
+            {currency(outstandingOf(bill))}
+          </span>
+          <PaymentBadge expense={bill} />
+          <button
+            type="button"
+            className="sc-pill-btn sc-pill-secondary sc-pill-sm"
+            disabled={busyId === bill.id}
+            onClick={() => onMarkPaid(bill)}
+          >
+            {busyId === bill.id ? 'Saving...' : 'Mark Paid'}
+          </button>
+        </div>
+      </article>
+    )
+  })
 }
 
 export default function Payments() {
-  const [days, setDays] = useState(7)
-  const [busyId, setBusyId] = useState(null)
-  const [editState, setEditState] = useState(null)
+  const [days, setDays] = useState(10)
+  const [tab, setTab] = useState('upcoming')
+  const [data, setData] = useState(null)
+  const [viewState, setViewState] = useState('ready')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [actionError, setActionError] = useState('')
+  const [busyId, setBusyId] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
 
-  const loadReminders = useCallback(async () => {
-    const res = await getReminders(days)
-    return { upcoming: res.upcoming || [], overdue: res.overdue || [] }
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await getReminders(days)
+      setData({ upcoming: res.upcoming || [], overdue: res.overdue || [] })
+    } catch (err) {
+      setError(err.message || 'Unable to load payment reminders')
+    } finally {
+      setLoading(false)
+    }
   }, [days])
-  const { loading, error, data, reload } = useAsyncData(loadReminders, `reminders-${days}`)
 
-  const overdue = data?.overdue || []
-  const upcoming = data?.upcoming || []
-
-  const outstandingOf = (bill) => Math.max(toNumber(bill.amount) - toNumber(bill.amount_paid), 0)
-  const overdueTotal = overdue.reduce((sum, bill) => sum + outstandingOf(bill), 0)
-  const upcomingTotal = upcoming.reduce((sum, bill) => sum + outstandingOf(bill), 0)
-  const outstandingTotal = overdueTotal + upcomingTotal
+  useEffect(() => { load() }, [load, refreshKey])
 
   async function markPaid(bill) {
-    setNotice('')
-    setActionError('')
     setBusyId(bill.id)
+    setNotice('')
     try {
-      await updatePayment(bill.id, {
-        payment_status: 'Paid',
-        amount_paid: Number(bill.amount),
-      })
-      setNotice(`"${bill.description || 'Bill'}" marked as paid.`)
-      if (editState && editState.id === bill.id) setEditState(null)
-      reload()
+      await updatePayment(bill.id, { payment_status: 'Paid', amount_paid: Number(bill.amount) })
+      setNotice(`${expenseCode(bill.id, bill.transaction_date)} marked as Paid.`)
+      load()
     } catch (err) {
-      setActionError(err.message || 'Could not update the payment.')
+      setNotice(err.message || 'Unable to update payment')
     } finally {
       setBusyId(null)
     }
   }
 
-  function openEdit(bill) {
-    setNotice('')
-    setActionError('')
-    setEditState({
-      id: bill.id,
-      amount_paid: String(bill.amount_paid ?? 0),
-      payment_status:
-        bill.payment_status === 'Paid' ? 'Partially Paid' : bill.payment_status || 'Partially Paid',
-    })
-  }
-
-  async function saveEdit(bill) {
-    setNotice('')
-    setActionError('')
-    const paid = Number(editState.amount_paid)
-    if (editState.amount_paid === '' || !Number.isFinite(paid) || paid < 0) {
-      setActionError('Enter a valid amount paid (0 or more).')
-      return
-    }
-    if (editState.payment_status === 'Partially Paid' && paid <= 0) {
-      setActionError('A partial payment needs an amount greater than 0.')
-      return
-    }
-    const status = editState.payment_status
-    const amountPaid = status === 'Paid' ? Number(bill.amount) : paid
-    setBusyId(bill.id)
-    try {
-      await updatePayment(bill.id, { payment_status: status, amount_paid: amountPaid })
-      setNotice(`Payment for "${bill.description || 'Bill'}" updated.`)
-      setEditState(null)
-      reload()
-    } catch (err) {
-      setActionError(err.message || 'Could not update the payment.')
-    } finally {
-      setBusyId(null)
-    }
-  }
+  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const upcoming = data?.upcoming || []
+  const overdue = data?.overdue || []
+  const upcomingTotal = upcoming.reduce((sum, b) => sum + outstandingOf(b), 0)
+  const overdueTotal = overdue.reduce((sum, b) => sum + outstandingOf(b), 0)
 
   return (
-    <div className="m4-page">
-      <PageHeader
-        eyebrow="F07 · Payment Status & Reminders"
-        title="Payments & Reminders"
-        subtitle="Track bills that are overdue or becoming due, and record payments as they are made."
-        actions={
-          <div className="m4-toolbar">
-            <label className="m4-inline-field">
-              <span>Due within</span>
-              <select
-                className="m4-select"
-                value={days}
-                onChange={(event) => setDays(Number(event.target.value))}
-              >
-                {DAY_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option} days
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" className="m4-btn m4-btn-secondary" onClick={reload}>
-              Refresh
+    <>
+      <div className="sc-page-head">
+        <div>
+          <h1 className="sc-h1">Payments &amp; Reminders</h1>
+          <p className="sc-subtitle">Track upcoming due dates and overdue bills so nothing is missed.</p>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <select
+            aria-label="Upcoming window"
+            className="sc-select"
+            style={{ width: 'auto', minWidth: 150 }}
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+          >
+            {[7, 10, 14, 30].map((d) => <option key={d} value={d}>Due in {d} days</option>)}
+          </select>
+        </div>
+      </div>
+
+      <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
+
+      {effective === 'loading' && <LoadingState label="Loading payment reminders..." />}
+      {effective === 'error' && <ErrorState title="Unable to load payments" message={error} onRetry={() => { setViewState('ready'); load() }} />}
+      {effective === 'empty' && (
+        <EmptyState
+          title="No bills with due dates"
+          description="Set a due date on an expense to see upcoming and overdue reminders here."
+          icon="notifications_active"
+        />
+      )}
+
+      {effective === 'ready' && data && (
+        <>
+          <section className="sc-three-grid" aria-label="Payment summary">
+            <article className="sc-card sc-card-lime sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Upcoming (MYR)</span>
+                <Icon name="schedule" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(upcomingTotal, 2)}</p>
+                <p className="sc-stat-meta">{upcoming.length} bills due in {days} days</p>
+              </div>
+            </article>
+            <article className="sc-card sc-card-pink sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Overdue (MYR)</span>
+                <Icon name="warning" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(overdueTotal, 2)}</p>
+                <p className="sc-stat-meta">{overdue.length} bills past due date</p>
+              </div>
+            </article>
+            <article className="sc-card sc-stat-card">
+              <div className="sc-stat-top">
+                <span className="sc-stat-label">Total Outstanding (MYR)</span>
+                <Icon name="payments" size={20} />
+              </div>
+              <div>
+                <p className="sc-stat-value">{formatNumber(upcomingTotal + overdueTotal, 2)}</p>
+                <p className="sc-stat-meta">Unpaid balance on reminders</p>
+              </div>
+            </article>
+          </section>
+
+          {notice && (
+            <div className={`sc-note ${notice.includes('marked as Paid') ? 'success' : 'danger'}`}>
+              <Icon name={notice.includes('marked as Paid') ? 'check_circle' : 'error'} size={20} />
+              <p>{notice}</p>
+            </div>
+          )}
+
+          <div role="tablist" aria-label="Payment reminders" className="sc-tabs">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'upcoming'}
+              className={`sc-tab ${tab === 'upcoming' ? 'active' : ''}`}
+              onClick={() => setTab('upcoming')}
+            >
+              Upcoming ({upcoming.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'overdue'}
+              className={`sc-tab ${tab === 'overdue' ? 'active' : ''}`}
+              onClick={() => setTab('overdue')}
+            >
+              Overdue ({overdue.length})
             </button>
           </div>
-        }
-      />
 
-      <StateBlock loading={loading} error={error} onRetry={reload}>
-        {data && (
-          <>
-            <div className="m4-grid m4-grid-3 m4-section">
-              <StatCard
-                label="Overdue bills"
-                value={formatRM(overdueTotal)}
-                hint={`${overdue.length} bill(s) past their due date`}
-                tone={overdue.length > 0 ? 'danger' : 'good'}
-              />
-              <StatCard
-                label={`Due within ${days} days`}
-                value={formatRM(upcomingTotal)}
-                hint={`${upcoming.length} bill(s) coming up`}
-                tone={upcoming.length > 0 ? 'warn' : 'default'}
-              />
-              <StatCard
-                label="Total outstanding"
-                value={formatRM(outstandingTotal)}
-                hint="Unpaid balance across bills with a due date"
-              />
-            </div>
+          <div role="tabpanel" className="sc-tab-panel">
+            {viewState === 'empty' ? (
+              <EmptyState title="No payment reminders" description="No upcoming or overdue expenses to display." icon="inbox" />
+            ) : (
+              <BillCards bills={tab === 'upcoming' ? upcoming : overdue} tab={tab} busyId={busyId} onMarkPaid={markPaid} />
+            )}
+          </div>
 
-            {notice && <p className="m4-alert m4-alert-success">{notice}</p>}
-            {actionError && <p className="m4-alert m4-alert-error">{actionError}</p>}
-
-            <Panel
-              className="m4-section m4-panel-danger"
-              title={`Overdue Bills (${overdue.length})`}
-              subtitle="Bills past their due date that are not fully paid"
-            >
-              <BillTable
-                bills={overdue}
-                busyId={busyId}
-                editState={editState}
-                emptyText="No overdue bills. All bills are paid or still within their due date."
-                onOpenEdit={openEdit}
-                onCancelEdit={() => setEditState(null)}
-                onEditChange={setEditState}
-                onSaveEdit={saveEdit}
-                onMarkPaid={markPaid}
-              />
-            </Panel>
-
-            <Panel
-              className="m4-section"
-              title={`Upcoming Bills (${upcoming.length})`}
-              subtitle={`Unpaid bills due in the next ${days} days`}
-            >
-              <BillTable
-                bills={upcoming}
-                busyId={busyId}
-                editState={editState}
-                emptyText={`No bills are due within the next ${days} days.`}
-                onOpenEdit={openEdit}
-                onCancelEdit={() => setEditState(null)}
-                onEditChange={setEditState}
-                onSaveEdit={saveEdit}
-                onMarkPaid={markPaid}
-              />
-            </Panel>
-
-            <p className="m4-note">
-              Overdue is calculated dynamically: due date has passed, the bill is not fully paid, and the
-              status is not Paid. Use &quot;Partial / other...&quot; to record partial payments or change the
-              status.
-            </p>
-          </>
-        )}
-      </StateBlock>
-    </div>
+          <p className="sc-hint">
+            Overdue is calculated dynamically: the due date has passed, the bill is not fully paid, and the status is not Paid.
+          </p>
+        </>
+      )}
+    </>
   )
 }

@@ -1,739 +1,365 @@
-import { useCallback, useMemo, useState } from 'react'
-import PageHeader from '../components/PageHeader'
-import Panel from '../components/Panel'
-import MonthNav from '../components/MonthNav'
-import StateBlock from '../components/StateBlock'
-import { useAsyncData } from '../hooks/useAsyncData'
-import {
-  getRules,
-  createRule,
-  runAllocation,
-  getRuns,
-  getAllocations,
-} from '../api/allocations'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { getRules, getRuns, runAllocationDetailed } from '../api/allocations'
 import { listExpenses } from '../api/expenses'
 import { getUsers } from '../api/meta'
-import {
-  currentMonth,
-  formatDateTime,
-  formatNumber,
-  formatRM,
-  formatUnitCost,
-  toNumber,
-} from '../utils/format'
-import '../styles/m4.css'
+import Icon from '../components/Icon'
+import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import StatusBadge from '../components/StatusBadge'
+import { currency, currentMonth, expenseCode, formatDateTime, formatNumber, toNumber } from '../utils/format'
 
-const RULE_TYPES = [
-  { value: 'Batch', label: 'Batch', hint: 'Weights are production quantities for a batch, e.g. 100 packs.' },
-  { value: 'Product', label: 'Product', hint: 'Weights are product output quantities or units.' },
-  { value: 'ProductionHours', label: 'Production hours', hint: 'Weights are hours worked, e.g. 12 hours.' },
-  { value: 'CostCenter', label: 'Cost centre', hint: 'Weights are usage shares per cost centre.' },
-  { value: 'FixedPercentage', label: 'Fixed percentage', hint: 'Each item takes a fixed percentage of the expense.' },
-]
-
-function emptyRuleForm() {
-  return {
-    name: '',
-    rule_type: 'Batch',
-    description: '',
-    items: [{ target_name: '', weight: '', percentage: '' }],
-  }
+function runCode(run) {
+  if (!run) return '-'
+  const year = String(run.run_at || run.transaction_date || '').slice(0, 4) || String(new Date().getFullYear())
+  return `RUN-${year}-${String(run.id || run.run_id).padStart(3, '0')}`
 }
 
-function ruleTypeLabel(type) {
-  const found = RULE_TYPES.find((option) => option.value === type)
-  return found ? found.label : type
+function ruleCode(id) {
+  return `RULE-${String(id).padStart(2, '0')}`
 }
 
-function itemShareLabel(ruleType, item) {
-  if (ruleType === 'FixedPercentage') {
-    return `${formatNumber(toNumber(item.percentage), 2)}%`
-  }
-  return `weight ${formatNumber(toNumber(item.weight))}`
+function perUnitText(example) {
+  if (!example) return ''
+  const total = example.quantity * toNumber(example.cost_per_unit)
+  const amount = Number.isInteger(total) ? String(total) : total.toFixed(2)
+  return `RM${amount} ÷ ${example.quantity} = RM${example.cost_per_unit}/pack`
+}
+
+function itemLabel(rule, item) {
+  const mode = rule.rule_type === 'FixedPercentage' ? `${item.percentage}%` : `weight ${item.weight}`
+  return `${item.target_name} · ${mode}`
 }
 
 export default function Allocation() {
-  const [expMonth, setExpMonth] = useState(currentMonth())
-  const [intMonth, setIntMonth] = useState(currentMonth())
-
-  const [expenseId, setExpenseId] = useState('')
-  const [ruleId, setRuleId] = useState('')
-  const [runBy, setRunBy] = useState('')
-
-  const [viewRun, setViewRun] = useState(null)
+  const [rules, setRules] = useState([])
+  const [runs, setRuns] = useState([])
+  const [expenses, setExpenses] = useState([])
+  const [users, setUsers] = useState([])
+  const [selectedExpenseId, setSelectedExpenseId] = useState('')
+  const [selectedRuleId, setSelectedRuleId] = useState('')
+  const [selectedRun, setSelectedRun] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [conflict, setConflict] = useState(null)
   const [running, setRunning] = useState(false)
-  const [message, setMessage] = useState('')
-  const [runError, setRunError] = useState('')
+  const [viewState, setViewState] = useState('ready')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
 
-  const [showRuleForm, setShowRuleForm] = useState(false)
-  const [ruleForm, setRuleForm] = useState(emptyRuleForm)
-  const [ruleError, setRuleError] = useState('')
-  const [savingRule, setSavingRule] = useState(false)
-
-  const loadRules = useCallback(async () => (await getRules()).data || [], [])
-  const rulesState = useAsyncData(loadRules, 'allocation-rules')
-
-  const loadRuns = useCallback(async () => (await getRuns()).data || [], [])
-  const runsState = useAsyncData(loadRuns, 'allocation-runs')
-
-  const loadUsers = useCallback(() => getUsers(), [])
-  const usersState = useAsyncData(loadUsers, 'allocation-users')
-
-  const loadExpenses = useCallback(
-    async () => (await listExpenses({ month: expMonth })).data || [],
-    [expMonth]
-  )
-  const expensesState = useAsyncData(loadExpenses, expMonth)
-
-  const loadMonthlyAllocations = useCallback(
-    async () => (await getAllocations(intMonth)).data || [],
-    [intMonth]
-  )
-  const allocationsState = useAsyncData(loadMonthlyAllocations, intMonth)
-
-  const rules = useMemo(() => rulesState.data || [], [rulesState.data])
-  const runs = runsState.data || []
-  const users = usersState.data || []
-  const expenses = expensesState.data || []
-  const monthlyAllocations = allocationsState.data || []
-
-  const effectiveRuleId = ruleId || (rules[0] ? String(rules[0].id) : '')
-  const effectiveRunBy = runBy || (users[0] ? String(users[0].id) : '')
-  const effectiveExpenseId = expenseId || (expenses[0] ? String(expenses[0].id) : '')
-
-  const selectedRule = rules.find((rule) => String(rule.id) === String(effectiveRuleId)) || null
-  const selectedExpense =
-    expenses.find((expense) => String(expense.id) === String(effectiveExpenseId)) || null
-
-  const selectedRuleType = RULE_TYPES.some((option) => option.value === ruleForm.rule_type)
-    ? ruleForm.rule_type
-    : 'Batch'
-  const selectedTypeHint = RULE_TYPES.find((option) => option.value === selectedRuleType)?.hint || ''
-
-  const viewRule = useMemo(
-    () => (viewRun ? rules.find((rule) => String(rule.id) === String(viewRun.rule_id)) || null : null),
-    [viewRun, rules]
-  )
-
-  const unitLines = useMemo(() => {
-    if (!viewRun || !viewRule || viewRule.rule_type === 'FixedPercentage') return []
-    return viewRun.snapshots
-      .map((snapshot) => {
-        const item = (viewRule.items || []).find((it) => it.target_name === snapshot.target_name)
-        const weight = item ? toNumber(item.weight) : 0
-        if (!(weight > 0)) return null
-        return {
-          target: snapshot.target_name,
-          allocated: snapshot.allocated_amount,
-          weight,
-          unit: snapshot.allocated_amount / weight,
-        }
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [rulesRes, runsRes, expensesRes, usersRes] = await Promise.all([
+        getRules(),
+        getRuns(),
+        listExpenses({ month: currentMonth() }),
+        getUsers(),
+      ])
+      const ruleList = rulesRes.data || []
+      const runList = runsRes.data || []
+      const expenseList = expensesRes.data || []
+      const userList = usersRes || []
+      setRules(ruleList)
+      setRuns(runList)
+      setExpenses(expenseList)
+      setUsers(userList)
+      setSelectedRuleId((prev) => prev || (ruleList[0] ? String(ruleList[0].id) : ''))
+      setSelectedExpenseId((prev) => {
+        if (prev && expenseList.some((e) => String(e.id) === String(prev))) return prev
+        const unallocated = expenseList.find((e) => !runList.some((r) => Number(r.expense_id) === Number(e.id)))
+        return String((unallocated || expenseList[0])?.id || '')
       })
-      .filter(Boolean)
-  }, [viewRun, viewRule])
-
-  function ruleName(id) {
-    const found = rules.find((rule) => String(rule.id) === String(id))
-    return found ? found.name : `Rule #${id}`
-  }
-
-  function snapshotShare(snapshot) {
-    if (!viewRule) return '-'
-    const item = (viewRule.items || []).find((it) => it.target_name === snapshot.target_name)
-    if (!item) return '-'
-    if (viewRule.rule_type === 'FixedPercentage') {
-      return `${formatNumber(toNumber(item.percentage), 2)}%`
+      setSelectedRun((prev) => prev || runList.find((r) => r.per_unit_example) || runList[0] || null)
+    } catch (err) {
+      setError(err.message || 'Unable to load allocation data')
+    } finally {
+      setLoading(false)
     }
-    return formatNumber(toNumber(item.weight))
-  }
+  }, [])
+
+  useEffect(() => { load() }, [load, refreshKey])
+
+  const roleUser = useMemo(() => {
+    try {
+      const role = localStorage.getItem('silkcode_demo_role') || 'Admin'
+      return users.find((u) => u.role === role) || users[0] || null
+    } catch {
+      return users[0] || null
+    }
+  }, [users])
+
+  const selectedExpense = expenses.find((e) => String(e.id) === String(selectedExpenseId)) || null
+  const selectedRule = rules.find((r) => String(r.id) === String(selectedRuleId)) || null
 
   async function handleRun() {
-    if (!effectiveExpenseId || !effectiveRuleId) return
+    if (!selectedExpenseId || !selectedRuleId) return
     setRunning(true)
-    setRunError('')
-    setMessage('')
+    setNotice('')
+    setConflict(null)
     try {
-      const res = await runAllocation({
-        expense_id: Number(effectiveExpenseId),
-        rule_id: Number(effectiveRuleId),
-        run_by: effectiveRunBy ? Number(effectiveRunBy) : null,
+      const { status, ok, body } = await runAllocationDetailed({
+        expense_id: Number(selectedExpenseId),
+        rule_id: Number(selectedRuleId),
+        run_by: roleUser ? Number(roleUser.id) : null,
       })
-      const total = toNumber(res.total_amount)
-      setViewRun({
-        run_id: res.run_id,
-        expense_id: res.expense_id,
-        rule_id: res.rule_id,
-        total_amount: total,
-        run_at: null,
-        snapshots: (res.snapshots || []).map((snapshot) => ({
-          target_name: snapshot.target_name,
-          allocated_amount: toNumber(snapshot.allocated_amount),
-        })),
-      })
-      setMessage(`Allocation run #${res.run_id} completed - ${formatRM(total)} allocated.`)
-      runsState.reload()
-      allocationsState.reload()
+      if (ok) {
+        const total = toNumber(body.total_amount)
+        const newRun = {
+          id: body.run_id,
+          run_id: body.run_id,
+          expense_id: body.expense_id,
+          expense_code: expenseCode(body.expense_id, selectedExpense?.transaction_date),
+          rule_id: body.rule_id,
+          rule_name: body.rule_name,
+          run_by_name: roleUser?.name || '-',
+          total_amount: body.total_amount,
+          run_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          status: 'Completed',
+          per_unit_example: body.per_unit_example,
+          snapshots: (body.snapshots || []).map((s) => ({
+            ...s,
+            share_percentage: total > 0 ? Number(((toNumber(s.allocated_amount) / total) * 100).toFixed(2)) : 0,
+          })),
+        }
+        setSelectedRun(newRun)
+        setNotice(`Allocation ${runCode(newRun)} completed · ${currency(total)} allocated.`)
+        await load()
+      } else if (status === 409) {
+        setConflict({
+          message: body.error || 'Duplicate allocation run blocked for this expense.',
+          run_id: body.run_id,
+          expense_code: body.expense_code,
+          run_by_name: body.run_by_name,
+          per_unit_example: body.per_unit_example,
+          share_percentage: body.share_percentage || [],
+        })
+        if (body.existing_run) {
+          setSelectedRun({ ...body.existing_run, id: body.existing_run.id || body.run_id })
+        }
+      } else {
+        setNotice(body.error || `Unable to run allocation (HTTP ${status}).`)
+      }
     } catch (err) {
-      setRunError(err.message || 'Could not run the allocation.')
+      setNotice(err.message || 'Unable to run allocation')
     } finally {
       setRunning(false)
     }
   }
 
-  function viewHistoryRun(run) {
-    setMessage('')
-    setRunError('')
-    setViewRun({
-      run_id: run.id,
-      expense_id: run.expense_id,
-      rule_id: run.rule_id,
-      total_amount: toNumber(run.total_amount),
-      run_at: run.run_at,
-      snapshots: (run.snapshots || []).map((snapshot) => ({
-        target_name: snapshot.target_name,
-        allocated_amount: toNumber(snapshot.allocated_amount),
-      })),
-    })
-  }
-
-  function updateRuleItem(index, field, value) {
-    setRuleForm((prev) => ({
-      ...prev,
-      items: prev.items.map((item, i) => (i === index ? { ...item, [field]: value } : item)),
-    }))
-  }
-
-  function addRuleItem() {
-    setRuleForm((prev) => ({
-      ...prev,
-      items: [...prev.items, { target_name: '', weight: '', percentage: '' }],
-    }))
-  }
-
-  function removeRuleItem(index) {
-    setRuleForm((prev) => ({
-      ...prev,
-      items: prev.items.length > 1 ? prev.items.filter((_, i) => i !== index) : prev.items,
-    }))
-  }
-
-  async function handleCreateRule(event) {
-    event.preventDefault()
-    setRuleError('')
-    const name = ruleForm.name.trim()
-    const isPct = ruleForm.rule_type === 'FixedPercentage'
-    const items = ruleForm.items
-      .map((item) => ({
-        target_name: item.target_name.trim(),
-        percentage: isPct ? Number(item.percentage) : null,
-        weight: isPct ? null : Number(item.weight),
-      }))
-      .filter((item) => item.target_name)
-
-    if (!name) {
-      setRuleError('Rule name is required.')
-      return
-    }
-    if (items.length === 0) {
-      setRuleError('Add at least one allocation item.')
-      return
-    }
-    if (isPct && items.some((item) => !(item.percentage > 0))) {
-      setRuleError('Each item needs a percentage greater than 0.')
-      return
-    }
-    if (!isPct && items.some((item) => !(item.weight > 0))) {
-      setRuleError('Each item needs a weight (quantity or hours) greater than 0.')
-      return
-    }
-
-    setSavingRule(true)
-    try {
-      const created = await createRule({
-        name,
-        rule_type: ruleForm.rule_type,
-        description: ruleForm.description.trim() || null,
-        created_by: effectiveRunBy ? Number(effectiveRunBy) : null,
-        items: items.map((item) => ({
-          target_name: item.target_name,
-          target_id: null,
-          percentage: item.percentage,
-          weight: item.weight,
-        })),
-      })
-      if (created && created.id) setRuleId(String(created.id))
-      setRuleForm(emptyRuleForm())
-      setShowRuleForm(false)
-      setMessage(`Rule "${name}" created.`)
-      rulesState.reload()
-    } catch (err) {
-      setRuleError(err.message || 'Could not create the rule.')
-    } finally {
-      setSavingRule(false)
-    }
-  }
+  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !runs.length ? 'empty' : viewState
 
   return (
-    <div className="m4-page">
-      <PageHeader
-        eyebrow="F05 · Cost Allocation Setup & Calculation"
-        title="Cost Allocation"
-        subtitle="Allocate shared operating costs to products, batches, production hours or cost centres using allocation rules, and calculate the cost per unit."
-      />
+    <>
+      <div className="sc-page-head">
+        <div>
+          <h1 className="sc-h1">Cost Allocation</h1>
+          <p className="sc-subtitle">Split shared utility bills across product batches or cost centres with full audit snapshots.</p>
+        </div>
+      </div>
 
-      <div className="m4-grid m4-grid-2 m4-section">
-        <Panel
-          title="Run Allocation"
-          subtitle="Pick an expense and a rule; the engine stores a snapshot and an audit entry"
-        >
-          <div className="m4-form-grid m4-form-grid-2">
-            <div className="m4-field">
-              <span className="m4-field-label">Expense month</span>
-              <MonthNav value={expMonth} onChange={setExpMonth} label="Expense month" />
-            </div>
-            <label className="m4-field m4-field-wide">
-              <span>Expense</span>
-              <select
-                className="m4-select"
-                value={effectiveExpenseId}
-                onChange={(event) => setExpenseId(event.target.value)}
-                disabled={expensesState.loading || expenses.length === 0}
+      <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
+
+      {effective === 'loading' && <LoadingState label="Loading allocation rules and runs..." />}
+      {effective === 'error' && <ErrorState title="Unable to load cost allocation" message={error} onRetry={() => { setViewState('ready'); load() }} />}
+      {effective === 'empty' && (
+        <EmptyState
+          title="No allocation runs recorded yet"
+          description="Select an expense and an allocation rule below to create the first audited snapshot."
+          icon="account_tree"
+        />
+      )}
+
+      {effective === 'ready' && (
+        <>
+          <div className="sc-half-grid">
+            <article className="sc-card sc-card-pad">
+              <div className="sc-stat-top" style={{ marginBottom: 16 }}>
+                <h2 className="sc-h2">Allocation Rules</h2>
+                <StatusBadge status="Active" />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {rules.map((rule, idx) => (
+                  <div key={rule.id} className={`sc-rule-item ${idx % 2 === 0 ? 'teal' : 'pink'}`}>
+                    <div className="sc-rule-head">
+                      <span className="sc-rule-name">{ruleCode(rule.id)} · {rule.name}</span>
+                      <span className="sc-rule-type">{rule.rule_type}</span>
+                    </div>
+                    {rule.description && <p className="sc-rule-desc">{rule.description}</p>}
+                    <div className="sc-rule-items">
+                      {(rule.items || []).map((item) => (
+                        <span className="sc-tag" key={item.id || item.target_name}>{itemLabel(rule, item)}</span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {!rules.length && <p className="sc-hint">No active allocation rules found.</p>}
+              </div>
+            </article>
+
+            <article className="sc-card sc-card-pad">
+              <h2 className="sc-h2" style={{ marginBottom: 16 }}>Run Cost Allocation</h2>
+              <div className="sc-grid-2" style={{ marginBottom: 16 }}>
+                <label className="sc-field">
+                  <span className="sc-label-sm">Expense *</span>
+                  <select
+                    className="sc-select"
+                    aria-label="Expense to allocate"
+                    value={selectedExpenseId}
+                    onChange={(e) => { setSelectedExpenseId(e.target.value); setConflict(null); setNotice('') }}
+                  >
+                    {expenses.map((exp) => (
+                      <option key={exp.id} value={exp.id}>
+                        {expenseCode(exp.id, exp.transaction_date)} · {exp.description || exp.category_name} · {currency(exp.amount)}
+                      </option>
+                    ))}
+                    {!expenses.length && <option value="">No expenses this month</option>}
+                  </select>
+                </label>
+                <label className="sc-field">
+                  <span className="sc-label-sm">Rule ID *</span>
+                  <select
+                    className="sc-select"
+                    aria-label="Allocation rule"
+                    value={selectedRuleId}
+                    onChange={(e) => { setSelectedRuleId(e.target.value); setConflict(null); setNotice('') }}
+                  >
+                    {rules.map((rule) => (
+                      <option key={rule.id} value={rule.id}>
+                        {ruleCode(rule.id)} · {rule.name}
+                      </option>
+                    ))}
+                    {!rules.length && <option value="">No rules available</option>}
+                  </select>
+                </label>
+              </div>
+              <button
+                type="button"
+                className="sc-pill-btn sc-pill-primary"
+                disabled={running || !selectedExpenseId || !selectedRuleId}
+                onClick={handleRun}
               >
-                {expensesState.loading && <option value="">Loading expenses...</option>}
-                {!expensesState.loading && expenses.length === 0 && (
-                  <option value="">No expenses in {expMonth}</option>
+                <Icon name="play_arrow" size={18} />
+                <span>{running ? 'Running...' : 'Run Allocation'}</span>
+              </button>
+              <p className="sc-hint" style={{ marginTop: 12 }}>
+                Audit hint: Each run creates immutable snapshot rows; duplicate runs for the same expense are blocked.
+              </p>
+              {notice && (
+                <div className={`sc-note ${notice.startsWith('Allocation RUN') ? 'success' : 'danger'}`} style={{ marginTop: 12 }}>
+                  <Icon name={notice.startsWith('Allocation RUN') ? 'check_circle' : 'error'} size={20} />
+                  <p>{notice}</p>
+                </div>
+              )}
+              {conflict && (
+                <div className="sc-note danger" style={{ marginTop: 12 }} role="alert">
+                  <Icon name="warning" size={20} />
+                  <div>
+                    <p><strong>Duplicate run blocked (409)</strong> — {conflict.message}</p>
+                    <p className="sc-hint" style={{ marginTop: 6 }}>
+                      Existing {conflict.run_id ? runCode({ id: conflict.run_id }) : 'run'}
+                      {conflict.expense_code ? ` · ${conflict.expense_code}` : ''}
+                      {conflict.run_by_name ? ` · Run by ${conflict.run_by_name}` : ''}
+                      {conflict.per_unit_example ? ` · ${perUnitText(conflict.per_unit_example)}` : ''}
+                      {conflict.share_percentage?.length ? ` · Shares: ${conflict.share_percentage.map((s) => `${s}%`).join(' / ')}` : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </article>
+          </div>
+
+          <article className="sc-card sc-card-pad">
+            <div className="sc-stat-top" style={{ alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap' }}>
+              <div>
+                <h2 className="sc-h2">Latest Allocation Result</h2>
+                {selectedRun && (
+                  <p className="sc-hint">
+                    Run ID: <span className="sc-code">{runCode(selectedRun)}</span> · Expense:{' '}
+                    <span className="sc-code">{selectedRun.expense_code || expenseCode(selectedRun.expense_id, selectedRun.transaction_date)}</span>
+                    {' · '}Total: <strong>{currency(selectedRun.total_amount)}</strong>
+                    {selectedRun.run_by_name ? ` · Run by ${selectedRun.run_by_name}` : ''}
+                  </p>
                 )}
-                {expenses.map((expense) => (
-                  <option key={expense.id} value={expense.id}>
-                    #{expense.id} · {expense.description || expense.category_name} ·{' '}
-                    {formatRM(expense.amount)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="m4-field m4-field-wide">
-              <span>Allocation rule</span>
-              <select
-                className="m4-select"
-                value={effectiveRuleId}
-                onChange={(event) => setRuleId(event.target.value)}
-                disabled={rules.length === 0}
-              >
-                {rules.length === 0 && <option value="">No rules yet - create one below</option>}
-                {rules.map((rule) => (
-                  <option key={rule.id} value={rule.id}>
-                    {rule.name} ({rule.rule_type})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="m4-field">
-              <span>Run by</span>
-              <select
-                className="m4-select"
-                value={effectiveRunBy}
-                onChange={(event) => setRunBy(event.target.value)}
-              >
-                {users.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.name} ({user.role})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {expensesState.error && (
-            <p className="m4-alert m4-alert-error">Expenses: {expensesState.error}</p>
-          )}
-
-          {selectedRule && (
-            <div className="m4-rule-preview">
-              <span className="m4-field-label">Rule items</span>
-              <div className="m4-chip-row">
-                {(selectedRule.items || []).map((item) => (
-                  <span key={item.id ?? item.target_name} className="m4-chip">
-                    {item.target_name} · {itemShareLabel(selectedRule.rule_type, item)}
-                  </span>
-                ))}
               </div>
+              {selectedRun?.per_unit_example && (
+                <span className="sc-tag">Per-unit example: {perUnitText(selectedRun.per_unit_example)}</span>
+              )}
             </div>
-          )}
-
-          <div className="m4-form-actions">
-            <button
-              type="button"
-              className="m4-btn"
-              onClick={handleRun}
-              disabled={running || !effectiveExpenseId || !effectiveRuleId}
-            >
-              {running ? 'Running...' : 'Run allocation'}
-            </button>
-            {selectedExpense && (
-              <span className="m4-muted">
-                Expense amount: <strong>{formatRM(selectedExpense.amount)}</strong>
-              </span>
-            )}
-          </div>
-
-          {message && <p className="m4-alert m4-alert-success">{message}</p>}
-          {runError && <p className="m4-alert m4-alert-error">{runError}</p>}
-        </Panel>
-
-        <Panel
-          title="Allocation Result"
-          subtitle={
-            viewRun
-              ? `Run #${viewRun.run_id}${viewRun.run_at ? ` · ${formatDateTime(viewRun.run_at)}` : ' · just now'}`
-              : 'Run an allocation or pick a run from the history below'
-          }
-        >
-          {!viewRun ? (
-            <div className="m4-state m4-state-empty">
-              No allocation selected yet. Pick an expense and rule on the left, then press &quot;Run
-              allocation&quot;.
-            </div>
-          ) : (
-            <>
-              <div className="m4-result-hero">
-                <div>
-                  <span className="m4-stat-label">Total allocated</span>
-                  <strong className="m4-result-total">{formatRM(viewRun.total_amount)}</strong>
-                </div>
-                <div className="m4-result-meta">
-                  <span>Expense #{viewRun.expense_id}</span>
-                  <span>
-                    Rule #{viewRun.rule_id}
-                    {viewRule ? ` · ${viewRule.name}` : ''}
-                  </span>
-                </div>
-              </div>
-
-              <div className="m4-table-wrap">
-                <table className="m4-table">
+            {selectedRun?.snapshots?.length ? (
+              <div className="sc-table-wrap">
+                <table className="sc-table" style={{ minWidth: 440 }}>
                   <thead>
                     <tr>
-                      <th>Allocation target</th>
-                      <th className="m4-num">Weight / share</th>
-                      <th className="m4-num">Allocated amount</th>
+                      <th>Target Name</th>
+                      <th className="num">Share</th>
+                      <th className="num">Allocated Amount (MYR)</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {viewRun.snapshots.map((snapshot, index) => (
-                      <tr key={`${snapshot.target_name}-${index}`}>
-                        <td>{snapshot.target_name}</td>
-                        <td className="m4-num">{snapshotShare(snapshot)}</td>
-                        <td className="m4-num m4-strong">
-                          {formatRM(snapshot.allocated_amount)}
-                        </td>
+                    {selectedRun.snapshots.map((s, idx) => (
+                      <tr key={`${s.target_name}-${idx}`}>
+                        <td>{s.target_name}</td>
+                        <td className="num">{s.share_percentage != null ? `${formatNumber(s.share_percentage, 2)}%` : '-'}</td>
+                        <td className="num">{formatNumber(s.allocated_amount, 2)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            ) : (
+              <p className="sc-hint">No allocation snapshots selected. Run an allocation or pick a row from Runs History.</p>
+            )}
+          </article>
 
-              {unitLines.length > 0 && (
-                <div className="m4-perunit-list">
-                  {unitLines.map((line) => (
-                    <p key={line.target} className="m4-perunit">
-                      <span>
-                        {formatRM(line.allocated)} ÷ {formatNumber(line.weight)} units
-                      </span>
-                      <span className="m4-perunit-eq">=</span>
-                      <strong>{formatUnitCost(line.unit)}</strong>
-                      <span className="m4-perunit-target">per unit · {line.target}</span>
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <p className="m4-note">
-                Rounding: any remainder from the division is assigned to the last item so allocated
-                amounts always add up to the expense total exactly.
-              </p>
-            </>
-          )}
-        </Panel>
-      </div>
-
-      <Panel
-        className="m4-section"
-        title="Allocation Rules"
-        subtitle="Rule-based distribution of shared costs across products, batches, hours or cost centres"
-        actions={
-          <button
-            type="button"
-            className="m4-btn m4-btn-secondary m4-btn-sm"
-            onClick={() => {
-              setShowRuleForm((prev) => !prev)
-              setRuleError('')
-            }}
-          >
-            {showRuleForm ? 'Close form' : 'New rule'}
-          </button>
-        }
-      >
-        <StateBlock
-          loading={rulesState.loading}
-          error={rulesState.error}
-          onRetry={rulesState.reload}
-          empty={rules.length === 0}
-          emptyText="No allocation rules yet. Create the first rule with the New rule button."
-        >
-          <div className="m4-rule-list">
-            {rules.map((rule) => (
-              <article key={rule.id} className="m4-rule-card">
-                <div className="m4-rule-head">
-                  <div>
-                    <h3 className="m4-rule-name">{rule.name}</h3>
-                    {rule.description && <p className="m4-muted">{rule.description}</p>}
-                  </div>
-                  <span className="m4-badge m4-badge-approved">{ruleTypeLabel(rule.rule_type)}</span>
-                </div>
-                <div className="m4-chip-row">
-                  {(rule.items || []).map((item) => (
-                    <span key={item.id ?? item.target_name} className="m4-chip">
-                      {item.target_name} · {itemShareLabel(rule.rule_type, item)}
-                    </span>
-                  ))}
-                </div>
-                <div className="m4-rule-foot">
-                  <button
-                    type="button"
-                    className="m4-btn m4-btn-ghost m4-btn-sm"
-                    onClick={() => setRuleId(String(rule.id))}
-                  >
-                    Use this rule
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </StateBlock>
-
-        {showRuleForm && (
-          <form className="m4-rule-form" onSubmit={handleCreateRule}>
-            <h3 className="m4-form-title">New allocation rule</h3>
-            <div className="m4-form-grid m4-form-grid-3">
-              <label className="m4-field">
-                <span>Rule name</span>
-                <input
-                  className="m4-input"
-                  type="text"
-                  placeholder="e.g. Maruku Batch Allocation"
-                  value={ruleForm.name}
-                  onChange={(event) =>
-                    setRuleForm((prev) => ({ ...prev, name: event.target.value }))
-                  }
-                />
-              </label>
-              <label className="m4-field">
-                <span>Rule type</span>
-                <select
-                  className="m4-select"
-                  value={selectedRuleType}
-                  onChange={(event) =>
-                    setRuleForm((prev) => ({ ...prev, rule_type: event.target.value }))
-                  }
-                >
-                  {RULE_TYPES.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="m4-field">
-                <span>Description</span>
-                <input
-                  className="m4-input"
-                  type="text"
-                  placeholder="Optional short description"
-                  value={ruleForm.description}
-                  onChange={(event) =>
-                    setRuleForm((prev) => ({ ...prev, description: event.target.value }))
-                  }
-                />
-              </label>
+          <article className="sc-card" style={{ overflow: 'hidden' }}>
+            <div className="sc-card-head">
+              <div>
+                <h2 className="sc-h2">Runs History &amp; Audit</h2>
+                <p className="sc-hint">Immutable snapshots and allocation audit log entries</p>
+              </div>
+              <span className="sc-tag">{runs.length} run(s)</span>
             </div>
-            <p className="m4-note">{selectedTypeHint}</p>
-
-            <div className="m4-rule-items">
-              <span className="m4-field-label">Allocation items</span>
-              {ruleForm.items.map((item, index) => (
-                <div className="m4-rule-item-row" key={index}>
-                  <input
-                    className="m4-input m4-rule-item-name"
-                    type="text"
-                    placeholder="Target name (e.g. Maruku Kacang Peas - Batch 100 packs)"
-                    value={item.target_name}
-                    onChange={(event) => updateRuleItem(index, 'target_name', event.target.value)}
-                  />
-                  {selectedRuleType === 'FixedPercentage' ? (
-                    <input
-                      className="m4-input m4-rule-item-num"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="%"
-                      value={item.percentage}
-                      onChange={(event) =>
-                        updateRuleItem(index, 'percentage', event.target.value)
-                      }
-                    />
-                  ) : (
-                    <input
-                      className="m4-input m4-rule-item-num"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="Weight"
-                      value={item.weight}
-                      onChange={(event) => updateRuleItem(index, 'weight', event.target.value)}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="m4-btn m4-btn-ghost m4-btn-sm"
-                    onClick={() => removeRuleItem(index)}
-                    disabled={ruleForm.items.length <= 1}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="m4-btn m4-btn-ghost m4-btn-sm" onClick={addRuleItem}>
-                + Add item
-              </button>
-            </div>
-
-            <div className="m4-form-actions">
-              <button type="submit" className="m4-btn" disabled={savingRule}>
-                {savingRule ? 'Saving...' : 'Save rule'}
-              </button>
-              <button
-                type="button"
-                className="m4-btn m4-btn-ghost"
-                onClick={() => {
-                  setShowRuleForm(false)
-                  setRuleForm(emptyRuleForm())
-                  setRuleError('')
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-            {ruleError && <p className="m4-alert m4-alert-error">{ruleError}</p>}
-          </form>
-        )}
-      </Panel>
-
-      <Panel
-        className="m4-section"
-        title="Allocation Run History"
-        subtitle="Every run stores a snapshot of allocated amounts plus an audit log entry"
-        actions={
-          <button type="button" className="m4-btn m4-btn-ghost m4-btn-sm" onClick={runsState.reload}>
-            Refresh
-          </button>
-        }
-      >
-        <StateBlock
-          loading={runsState.loading}
-          error={runsState.error}
-          onRetry={runsState.reload}
-          empty={runs.length === 0}
-          emptyText="No allocation runs yet."
-        >
-          <div className="m4-table-wrap">
-            <table className="m4-table">
-              <thead>
-                <tr>
-                  <th>Run</th>
-                  <th>Run at</th>
-                  <th className="m4-num">Expense</th>
-                  <th>Rule</th>
-                  <th className="m4-num">Total</th>
-                  <th className="m4-num">Targets</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr
-                    key={run.id}
-                    className={viewRun && viewRun.run_id === run.id ? 'm4-row-active' : ''}
-                  >
-                    <td className="m4-strong">#{run.id}</td>
-                    <td>{formatDateTime(run.run_at)}</td>
-                    <td className="m4-num">#{run.expense_id}</td>
-                    <td>{ruleName(run.rule_id)}</td>
-                    <td className="m4-num">{formatRM(run.total_amount)}</td>
-                    <td className="m4-num">{(run.snapshots || []).length}</td>
-                    <td>
-                      <span className="m4-badge m4-badge-paid">{run.status || 'Completed'}</span>
-                    </td>
-                    <td className="m4-num">
-                      <button
-                        type="button"
-                        className="m4-btn m4-btn-secondary m4-btn-sm"
-                        onClick={() => viewHistoryRun(run)}
-                      >
-                        View
-                      </button>
-                    </td>
+            <div className="sc-table-wrap">
+              <table className="sc-table">
+                <thead>
+                  <tr>
+                    <th>Run ID</th>
+                    <th>Expense ID</th>
+                    <th>Rule ID</th>
+                    <th className="num">Total (MYR)</th>
+                    <th>Run By</th>
+                    <th>Run At</th>
+                    <th>Status</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </StateBlock>
-      </Panel>
-
-      <Panel
-        className="m4-section"
-        title="Allocations by Month - Integration View"
-        subtitle="Shared with Module 1 (Product Costing) and Module 7 via GET /api/v1/allocations?month=YYYY-MM"
-        actions={<MonthNav value={intMonth} onChange={setIntMonth} label="Allocations month" />}
-      >
-        <StateBlock
-          loading={allocationsState.loading}
-          error={allocationsState.error}
-          onRetry={allocationsState.reload}
-          empty={monthlyAllocations.length === 0}
-          emptyText={`No completed allocations recorded for ${intMonth}.`}
-        >
-          <div className="m4-table-wrap">
-            <table className="m4-table">
-              <thead>
-                <tr>
-                  <th>Run</th>
-                  <th className="m4-num">Expense</th>
-                  <th>Allocation target</th>
-                  <th className="m4-num">Allocated cost</th>
-                  <th>Currency</th>
-                  <th>Month</th>
-                  <th>Run at</th>
-                </tr>
-              </thead>
-              <tbody>
-                {monthlyAllocations.map((row, index) => (
-                  <tr key={`${row.run_id}-${row.target_name}-${index}`}>
-                    <td className="m4-strong">#{row.run_id}</td>
-                    <td className="m4-num">#{row.expense_id}</td>
-                    <td>{row.target_name}</td>
-                    <td className="m4-num m4-strong">{formatRM(row.allocated_cost)}</td>
-                    <td>{row.currency || 'MYR'}</td>
-                    <td>{row.month}</td>
-                    <td>{formatDateTime(row.run_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </StateBlock>
-      </Panel>
-    </div>
+                </thead>
+                <tbody>
+                  {runs.map((run) => (
+                    <tr key={run.id} className={selectedRun && Number(selectedRun.id) === Number(run.id) ? 'sc-row-over' : ''}>
+                      <td className="sc-code">{runCode(run)}</td>
+                      <td className="sc-code">{run.expense_code || expenseCode(run.expense_id, run.transaction_date)}</td>
+                      <td className="sc-code">{ruleCode(run.rule_id)}</td>
+                      <td className="num">{formatNumber(run.total_amount, 2)}</td>
+                      <td>{run.run_by_name || '-'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(run.run_at).slice(0, 10)}</td>
+                      <td><StatusBadge status={run.status || 'Completed'} /></td>
+                      <td>
+                        <button
+                          type="button"
+                          className="sc-text-btn"
+                          onClick={() => { setSelectedRun(run); setConflict(null); setNotice('') }}
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </>
   )
 }
