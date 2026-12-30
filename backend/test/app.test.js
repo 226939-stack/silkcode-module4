@@ -11,7 +11,7 @@ test('health, CORS and error responses', async t => {
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: 'OK' });
   assert.equal(health.headers.get('access-control-allow-origin'),
-    process.env.CLIENT_ORIGIN || 'http://localhost:5173');
+    process.env.CLIENT_ORIGIN ? process.env.CLIENT_ORIGIN.split(',')[0].trim() : '*');
   assert.equal((await fetch(url + '/missing')).status, 404);
   const bad = await fetch(url + '/api', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{'

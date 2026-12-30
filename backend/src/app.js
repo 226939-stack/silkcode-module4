@@ -2,18 +2,21 @@ require('dotenv').config({ quiet: true });
 const express = require('express');
 const app = express();
 
-const corsOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+// CORS is fully environment-driven: set CLIENT_ORIGIN to the exact frontend
+// origin(s) on Railway. No localhost value is baked into the deployed build.
+const corsOrigins = (process.env.CLIENT_ORIGIN || '')
   .split(',')
   .map(origin => origin.trim())
   .filter(Boolean);
 const allowAll = corsOrigins.includes('*');
+const openInDev = corsOrigins.length === 0 && process.env.NODE_ENV !== 'production';
 
 app.use(require('helmet')());
 app.use(require('cors')({
   origin(origin, callback) {
     if (!origin) {
-      callback(null, corsOrigins[0]);
-    } else if (allowAll || corsOrigins.includes(origin)) {
+      callback(null, allowAll || openInDev ? '*' : (corsOrigins[0] || false));
+    } else if (allowAll || openInDev || corsOrigins.includes(origin)) {
       callback(null, true);
     } else {
       callback(null, false);
