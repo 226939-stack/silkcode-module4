@@ -1,10 +1,11 @@
 import Icon from './Icon'
 
-export function LoadingState({ label = 'Loading data...' }) {
+export function LoadingState({ label = 'Loading data...', hint }) {
   return (
     <div className="sc-card sc-state" role="status">
       <div className="sc-spinner" />
       <p className="sc-state-title">{label}</p>
+      {hint && <p className="sc-subtitle">{hint}</p>}
     </div>
   )
 }

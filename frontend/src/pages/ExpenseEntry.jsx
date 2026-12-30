@@ -10,6 +10,16 @@ const PAYMENT_METHODS = ['Cash', 'QR', 'Bank Transfer', 'Credit', 'Other']
 const PAYMENT_STATUSES = ['Pending', 'Approved', 'Paid', 'Partially Paid']
 const MAX_RECEIPT = 5 * 1024 * 1024
 const RECEIPT_EXT = /\.(jpe?g|png|pdf)$/i
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+// All dates are entered and submitted as YYYY-MM-DD text. Native date pickers
+// follow the OS/browser locale and can show Chinese month names on CN systems.
+function isValidISODate(value) {
+  if (!ISO_DATE.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
+}
 
 const emptyForm = (person) => ({
   transaction_date: todayISO(),
@@ -85,6 +95,10 @@ export default function ExpenseEntry() {
     const amountPaid = Number(form.amount_paid || 0)
     if (!form.transaction_date || !form.category_id || !form.cost_center_id || !form.supplier.trim() || !form.description.trim() || !(amount > 0)) {
       setFormError('Please fill in all required fields with a valid amount.')
+      return
+    }
+    if (!isValidISODate(form.transaction_date) || (form.due_date && !isValidISODate(form.due_date))) {
+      setFormError('Dates must use the YYYY-MM-DD format (e.g. 2026-12-30).')
       return
     }
     if (amountPaid < 0 || amountPaid > amount) {
@@ -173,7 +187,22 @@ export default function ExpenseEntry() {
             <div className="sc-grid-2">
               <label className="sc-field">
                 <span className="sc-label">Transaction Date <span className="sc-required">*</span></span>
-                <input className="sc-input" type="date" name="transaction_date" required value={form.transaction_date} onChange={onChange} />
+                <input
+                  className="sc-input"
+                  type="text"
+                  lang="en"
+                  name="transaction_date"
+                  required
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={10}
+                  pattern="\d{4}-\d{2}-\d{2}"
+                  placeholder="YYYY-MM-DD"
+                  aria-label="Transaction Date (YYYY-MM-DD)"
+                  value={form.transaction_date}
+                  onChange={onChange}
+                />
+                <span className="sc-hint">Format: YYYY-MM-DD (e.g. 2026-12-30)</span>
               </label>
 
               <label className="sc-field">
@@ -228,7 +257,21 @@ export default function ExpenseEntry() {
 
               <label className="sc-field">
                 <span className="sc-label">Due Date</span>
-                <input className="sc-input" type="date" name="due_date" value={form.due_date} onChange={onChange} />
+                <input
+                  className="sc-input"
+                  type="text"
+                  lang="en"
+                  name="due_date"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={10}
+                  pattern="\d{4}-\d{2}-\d{2}"
+                  placeholder="YYYY-MM-DD"
+                  aria-label="Due Date (YYYY-MM-DD)"
+                  value={form.due_date}
+                  onChange={onChange}
+                />
+                <span className="sc-hint">Format: YYYY-MM-DD (optional)</span>
               </label>
 
               <label className="sc-field">

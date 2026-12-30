@@ -41,6 +41,13 @@ export default function Budgets() {
 
   useEffect(() => { load() }, [load, refreshKey])
 
+  // The View State "Loading" chip is a preview only: never leave the page stuck on it.
+  useEffect(() => {
+    if (viewState !== 'loading') return
+    const timer = setTimeout(() => { setViewState('ready'); load() }, 4000)
+    return () => clearTimeout(timer)
+  }, [viewState, load])
+
   useEffect(() => {
     Promise.all([getCostCenters(), getExpenseCategories(), getUsers()])
       .then(([costCenters, categories, users]) => setOptions({ costCenters, categories, users }))
@@ -125,7 +132,12 @@ export default function Budgets() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading budget summary..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading budget summary..."
+          hint={viewState === 'loading' ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load budgets" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState

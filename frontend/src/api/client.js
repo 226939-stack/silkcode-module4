@@ -5,6 +5,29 @@ export const API_BASE = configured
   ? (configured.endsWith('/api') ? configured : `${configured}/api`)
   : '/api'
 
+// A hung backend/proxy must never leave a page stuck on its loading state.
+const REQUEST_TIMEOUT_MS = 12000
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const callerSignal = options.signal
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort()
+    else callerSignal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } catch (err) {
+    if (controller.signal.aborted && !(callerSignal && callerSignal.aborted)) {
+      throw new Error(`API request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. Check that the backend is running and try again.`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function request(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
   if (options.body instanceof FormData) {
@@ -16,7 +39,7 @@ async function request(path, options = {}) {
     fetchOptions.body = JSON.stringify(options.body)
   }
 
-  const res = await fetch(`${API_BASE}${path}`, fetchOptions)
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, fetchOptions)
 
   if (!res.ok) {
     const text = await res.text()
@@ -42,7 +65,7 @@ export const api = {
   patch: (path, body) => request(path, { method: 'PATCH', body }),
   del: (path) => request(path, { method: 'DELETE' }),
   upload: async (path, formData) => {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetchWithTimeout(`${API_BASE}${path}`, {
       method: 'POST',
       body: formData
     })

@@ -26,6 +26,13 @@ export default function Users() {
 
   useEffect(() => { load() }, [load, refreshKey])
 
+  // The View State "Loading" chip is a preview only: never leave the page stuck on it.
+  useEffect(() => {
+    if (viewState !== 'loading') return
+    const timer = setTimeout(() => { setViewState('ready'); load() }, 4000)
+    return () => clearTimeout(timer)
+  }, [viewState, load])
+
   const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !users.length ? 'empty' : viewState
   const approvers = users.filter((u) => u.role === 'Approver' || u.role === 'Management').length
   const staff = users.filter((u) => u.role === 'Staff').length
@@ -42,7 +49,12 @@ export default function Users() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading prototype users..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading prototype users..."
+          hint={viewState === 'loading' ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load users" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState title="No users found" description="Run database/seed.sql or seed-demo.sql to populate prototype roles." icon="group" />
