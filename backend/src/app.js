@@ -6,6 +6,8 @@ app.use(require('helmet')());
 app.use(require('cors')({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
 app.use(require('morgan')('dev'));
 app.use(express.json());
+app.use('/api/v1', require('./routes/meta'));
+app.use(require('./routes/uploads'));
 app.use('/api/health', require('./routes/health'));
 
 app.use('/api/v1/expenses', require('./routes/expenses'));
