@@ -17,4 +17,9 @@ export const api = {
   post: (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) }),
   put: (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path) => request(path, { method: 'DELETE' }),
+  upload: async (path, formData) => {
+    const res = await fetch(`${BASE}${path}`, { method: 'POST', body: formData })
+    if (!res.ok) throw new Error(`Upload ${res.status}: ${await res.text()}`)
+    return res.json()
+  },
 }
