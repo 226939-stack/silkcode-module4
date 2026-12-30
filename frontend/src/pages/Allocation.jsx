@@ -4,6 +4,7 @@ import { listExpenses } from '../api/expenses'
 import { getUsers } from '../api/meta'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { currency, currentMonth, expenseCode, formatDateTime, formatNumber, toNumber } from '../utils/format'
 
@@ -40,7 +41,6 @@ export default function Allocation() {
   const [notice, setNotice] = useState('')
   const [conflict, setConflict] = useState(null)
   const [running, setRunning] = useState(false)
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -146,7 +146,9 @@ export default function Allocation() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !runs.length ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !runs.length, onRefresh: load
+  })
 
   return (
     <>
@@ -159,7 +161,12 @@ export default function Allocation() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading allocation rules and runs..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading allocation rules and runs..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load cost allocation" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState

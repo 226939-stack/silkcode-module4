@@ -8,6 +8,7 @@ import {
 } from '../api/reports'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { currentMonth, formatNumber, monthLabel, shiftMonth } from '../utils/format'
 
@@ -23,7 +24,6 @@ export default function Reports() {
   const [month, setMonth] = useState(current)
   const [selectedMonth, setSelectedMonth] = useState(current)
   const [data, setData] = useState(null)
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -68,7 +68,9 @@ export default function Reports() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data, onRefresh: load
+  })
   const hasExpenses = Boolean(data && Number(data.monthly.expense_count) > 0)
   const centreTotal = data ? data.centres.reduce((sum, r) => sum + Number(r.total_amount || 0), 0) : 0
 
@@ -128,7 +130,12 @@ export default function Reports() {
         )}
       </section>
 
-      {effective === 'loading' && <LoadingState label="Loading monthly report..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading monthly report..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load report" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState

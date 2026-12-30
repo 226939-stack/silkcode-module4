@@ -4,6 +4,7 @@ import { request } from '../api/client'
 import { getCostCenters, getExpenseCategories } from '../api/meta'
 import Icon from '../components/Icon'
 import { ErrorState, LoadingState } from '../components/StitchStates'
+import { useLoadingCap } from '../hooks/usePageState'
 import { expenseCode, todayISO } from '../utils/format'
 
 const PAYMENT_METHODS = ['Cash', 'QR', 'Bank Transfer', 'Credit', 'Other']
@@ -66,6 +67,7 @@ export default function ExpenseEntry() {
   }
 
   useEffect(() => { loadMeta() }, [])
+  const { showLoading: showMetaLoading, loadExpired: metaLoadExpired } = useLoadingCap(metaLoading)
 
   function onChange(e) {
     const { name, value } = e.target
@@ -178,8 +180,12 @@ export default function ExpenseEntry() {
         </div>
       )}
 
-      {metaLoading ? <LoadingState label="Loading expense form options..." /> : metaError ? (
-        <ErrorState title="Unable to load form options" message={metaError} onRetry={loadMeta} />
+      {showMetaLoading ? <LoadingState label="Loading expense form options..." /> : metaError || metaLoadExpired ? (
+        <ErrorState
+          title="Unable to load form options"
+          message={metaError || 'The request is taking longer than expected. Please retry.'}
+          onRetry={loadMeta}
+        />
       ) : (
         <div className="sc-form-col">
           <form className="sc-card sc-card-pad" onSubmit={handleSubmit} noValidate>

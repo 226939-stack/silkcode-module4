@@ -3,6 +3,7 @@ import { getBudgetSummary, getBudgetVariance, saveBudget } from '../api/budgets'
 import { getCostCenters, getExpenseCategories, getUsers } from '../api/meta'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { currency, currentMonth, formatNumber, formatSignedRM, monthLabel, shiftMonth, toNumber } from '../utils/format'
 
@@ -18,7 +19,6 @@ export default function Budgets() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -40,13 +40,6 @@ export default function Budgets() {
   }, [selectedMonth])
 
   useEffect(() => { load() }, [load, refreshKey])
-
-  // The View State "Loading" chip is a preview only: never leave the page stuck on it.
-  useEffect(() => {
-    if (viewState !== 'loading') return
-    const timer = setTimeout(() => { setViewState('ready'); load() }, 4000)
-    return () => clearTimeout(timer)
-  }, [viewState, load])
 
   useEffect(() => {
     Promise.all([getCostCenters(), getExpenseCategories(), getUsers()])
@@ -98,7 +91,9 @@ export default function Budgets() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data, onRefresh: load
+  })
 
   return (
     <>
@@ -135,7 +130,7 @@ export default function Budgets() {
       {effective === 'loading' && (
         <LoadingState
           label="Loading budget summary..."
-          hint={viewState === 'loading' ? 'Preview state — returning to Live Data shortly.' : undefined}
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
         />
       )}
       {effective === 'error' && <ErrorState title="Unable to load budgets" message={error} onRetry={() => { setViewState('ready'); load() }} />}

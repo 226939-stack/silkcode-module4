@@ -4,6 +4,7 @@ import { listCostCenters } from '../api/meta'
 import { getByCostCenter } from '../api/reports'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { currentMonth, formatNumber, monthLabel } from '../utils/format'
 
@@ -13,7 +14,6 @@ export default function CostCenters() {
   const [form, setForm] = useState({ name: '', description: '' })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -56,7 +56,9 @@ export default function CostCenters() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data?.centers?.length ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data?.centers?.length, onRefresh: load
+  })
   const spendMap = new Map((data?.spend || []).map((r) => [Number(r.cost_center_id), r]))
   const activeCount = (data?.centers || []).filter((c) => c.is_active !== 0 && c.is_active !== false).length
 
@@ -71,7 +73,12 @@ export default function CostCenters() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading cost centres..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading cost centres..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load cost centres" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState title="No cost centres found" description="Add the first operating cost centre below." icon="storefront" />

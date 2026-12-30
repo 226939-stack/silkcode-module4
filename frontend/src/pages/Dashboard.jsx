@@ -4,6 +4,7 @@ import { request } from '../api/client'
 import { listExpenses } from '../api/expenses'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import { currency, currentMonth, expenseCode, formatNumber, monthLabel, shiftMonth } from '../utils/format'
 
 const PAYMENT_BADGE = {
@@ -72,7 +73,6 @@ export default function Dashboard() {
   const current = currentMonth()
   const [month, setMonth] = useState(current)
   const [data, setData] = useState(null)
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -116,7 +116,9 @@ export default function Dashboard() {
 
   useEffect(() => { load() }, [load, refreshKey])
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data, onRefresh: load
+  })
 
   return (
     <>
@@ -146,7 +148,12 @@ export default function Dashboard() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading monthly dashboard data..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading monthly dashboard data..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
 
       {effective === 'error' && (
         <ErrorState

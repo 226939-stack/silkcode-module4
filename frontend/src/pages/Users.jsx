@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { listUsers } from '../api/meta'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { formatNumber } from '../utils/format'
 
 export default function Users() {
   const [users, setUsers] = useState([])
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -26,14 +26,9 @@ export default function Users() {
 
   useEffect(() => { load() }, [load, refreshKey])
 
-  // The View State "Loading" chip is a preview only: never leave the page stuck on it.
-  useEffect(() => {
-    if (viewState !== 'loading') return
-    const timer = setTimeout(() => { setViewState('ready'); load() }, 4000)
-    return () => clearTimeout(timer)
-  }, [viewState, load])
-
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !users.length ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !users.length, onRefresh: load
+  })
   const approvers = users.filter((u) => u.role === 'Approver' || u.role === 'Management').length
   const staff = users.filter((u) => u.role === 'Staff').length
   const adoption = users.length ? (users.length / users.length) * 100 : 0
@@ -52,7 +47,7 @@ export default function Users() {
       {effective === 'loading' && (
         <LoadingState
           label="Loading prototype users..."
-          hint={viewState === 'loading' ? 'Preview state — returning to Live Data shortly.' : undefined}
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
         />
       )}
       {effective === 'error' && <ErrorState title="Unable to load users" message={error} onRetry={() => { setViewState('ready'); load() }} />}

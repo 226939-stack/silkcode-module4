@@ -4,6 +4,7 @@ import { listExpenses } from '../api/expenses'
 import { getUsers } from '../api/meta'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import StatusBadge from '../components/StatusBadge'
 import { currency, currentMonth, expenseCode, formatDate, formatDateTime } from '../utils/format'
 
@@ -14,7 +15,6 @@ export default function Approvals() {
   const [form, setForm] = useState({ expense_id: '', action: 'Approved', remarks: '' })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -79,7 +79,9 @@ export default function Approvals() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data, onRefresh: load
+  })
 
   return (
     <>
@@ -92,7 +94,12 @@ export default function Approvals() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading approval records..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading approval records..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load approvals" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState title="No approval records yet" description="Record an approval below to create an audit entry." icon="verified" />

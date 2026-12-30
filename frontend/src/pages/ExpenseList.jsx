@@ -5,6 +5,7 @@ import { listExpenses } from '../api/expenses'
 import { getCostCenters, getExpenseCategories } from '../api/meta'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState } from '../components/StitchStates'
+import { useLoadingCap } from '../hooks/usePageState'
 import { currency, currentMonth, expenseCode, shiftMonth } from '../utils/format'
 
 const API_ORIGIN = API_BASE.replace(/\/api$/, '')
@@ -74,6 +75,7 @@ export default function ExpenseList() {
   }, [filters])
 
   useEffect(() => { load() }, [load])
+  const { showLoading, loadExpired } = useLoadingCap(loading)
 
   function updateFilter(name, value) {
     setFilters((prev) => ({ ...prev, [name]: value }))
@@ -202,10 +204,14 @@ export default function ExpenseList() {
         </div>
       </section>
 
-      {loading && <LoadingState label="Loading expenses..." />}
+      {showLoading && <LoadingState label="Loading expenses..." />}
 
-      {!loading && error && (
-        <ErrorState title="Unable to load expenses" message={error} onRetry={load} />
+      {(!loading && error || loadExpired) && (
+        <ErrorState
+          title="Unable to load expenses"
+          message={error || 'The request is taking longer than expected. Please retry.'}
+          onRetry={load}
+        />
       )}
 
       {!loading && !error && rows.length === 0 && (

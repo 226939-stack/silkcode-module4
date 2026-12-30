@@ -3,6 +3,7 @@ import { updatePayment } from '../api/expenses'
 import { getReminders } from '../api/payments'
 import Icon from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState, StateSwitch } from '../components/StitchStates'
+import { usePageState } from '../hooks/usePageState'
 import { PaymentBadge } from '../components/StatusBadge'
 import { currency, daysFromToday, expenseCode, formatDate, formatNumber, toNumber } from '../utils/format'
 
@@ -59,7 +60,6 @@ export default function Payments() {
   const [days, setDays] = useState(10)
   const [tab, setTab] = useState('upcoming')
   const [data, setData] = useState(null)
-  const [viewState, setViewState] = useState('ready')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -95,7 +95,9 @@ export default function Payments() {
     }
   }
 
-  const effective = loading ? 'loading' : error ? 'error' : viewState === 'ready' && !data ? 'empty' : viewState
+  const { viewState, setViewState, effective, loadingPreview } = usePageState({
+    loading, error, isEmpty: !data, onRefresh: load
+  })
   const upcoming = data?.upcoming || []
   const overdue = data?.overdue || []
   const upcomingTotal = upcoming.reduce((sum, b) => sum + outstandingOf(b), 0)
@@ -123,7 +125,12 @@ export default function Payments() {
 
       <StateSwitch value={viewState} onChange={(v) => { setViewState(v); if (v === 'ready') load() }} />
 
-      {effective === 'loading' && <LoadingState label="Loading payment reminders..." />}
+      {effective === 'loading' && (
+        <LoadingState
+          label="Loading payment reminders..."
+          hint={loadingPreview ? 'Preview state — returning to Live Data shortly.' : undefined}
+        />
+      )}
       {effective === 'error' && <ErrorState title="Unable to load payments" message={error} onRetry={() => { setViewState('ready'); load() }} />}
       {effective === 'empty' && (
         <EmptyState
